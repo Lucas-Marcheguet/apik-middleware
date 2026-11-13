@@ -1,6 +1,8 @@
 from dataclasses import asdict, dataclass
 from typing import Protocol
 
+from domain.user import User
+
 
 @dataclass
 class App:
@@ -44,3 +46,25 @@ class AppRepository(Protocol):
     async def update(self, instance_id: int, app_id: int, changes: AppChanges) -> App | None: ...
 
     async def delete(self, instance_id: int, app_id: int) -> bool: ...
+
+    async def list_visible(self, user_id: int) -> list[App]:
+        """Every app the user sees, across instances: all apps of the instances
+        they are admin of, plus the apps they are a member of. Each app once,
+        ordered by instance id, then name."""
+        ...
+
+    async def list_for_member(self, instance_id: int, user_id: int) -> list[App]:
+        """The instance's apps the user is a member of, by id."""
+        ...
+
+    async def is_member(self, app_id: int, user_id: int) -> bool: ...
+
+    async def list_members(self, app_id: int) -> list[User]: ...
+
+    async def add_member(self, app_id: int, user_id: int) -> bool:
+        """False if the user is already a member."""
+        ...
+
+    async def remove_member(self, app_id: int, user_id: int) -> bool:
+        """False if the user was not a member."""
+        ...

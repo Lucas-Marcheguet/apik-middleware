@@ -1,5 +1,6 @@
 from pydantic import BaseModel, Field
 
+from domain.access import Role
 from domain.instance import ApiType
 from schemas.common import PartialUpdate, RequestModel
 
@@ -29,3 +30,5 @@ class InstanceResponse(BaseModel):
     odoo_db: str
     url: str
     api_type: ApiType
+    # The caller's role on this instance: "admin" or "member".
+    role: Role

@@ -3,16 +3,10 @@ from datetime import datetime, timezone
 
 from domain.api_key import ApiKey, ApiKeyRepository
 from domain.app import App, AppRepository
-from domain.errors import (
-    ApiKeyNotFound,
-    AppDisabled,
-    AppNotFound,
-    InstanceNotFound,
-    InvalidApiKey,
-)
-from domain.instance import InstanceRepository
+from domain.errors import ApiKeyNotFound, AppDisabled, InvalidApiKey
 from domain.user import User
 
+from .access import AccessService
 from .auth import hash_token
 
 # Raw key format: "apk_" + 43 url-safe chars (256 random bits). The fixed
@@ -22,25 +16,15 @@ DISPLAY_PREFIX_LENGTH = len(API_KEY_PREFIX) + 8
 
 
 class ApiKeyService:
-    """User side: manage the keys of an app, through its instance (the user must
-    have access to the instance, and the app must belong to it)."""
+    """User side: manage the keys of an app, through its instance. Allowed to
+    the instance's admins and to the app's members (see AccessService.app)."""
 
-    def __init__(
-        self,
-        instances: InstanceRepository,
-        apps: AppRepository,
-        api_keys: ApiKeyRepository,
-    ):
-        self.instances = instances
-        self.apps = apps
+    def __init__(self, access: AccessService, api_keys: ApiKeyRepository):
+        self.access = access
         self.api_keys = api_keys
 
     async def _get_app(self, user: User, instance_id: int, app_id: int) -> App:
-        if await self.instances.get_for_user(instance_id, user.id) is None:
-            raise InstanceNotFound()
-        app = await self.apps.get(instance_id, app_id)
-        if app is None:
-            raise AppNotFound()
+        app, _ = await self.access.app(user, instance_id, app_id)
         return app
 
     async def list_keys(self, user: User, instance_id: int, app_id: int) -> list[ApiKey]:

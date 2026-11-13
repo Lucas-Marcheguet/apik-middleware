@@ -15,9 +15,11 @@ from domain.instance import InstanceRepository
 from domain.security import PasswordHasherRepository
 from domain.user import User, UserRepository, UserSessionRepository
 
+from .access import AccessService
 from .api_key import ApiKeyService, AppAuthService
 from .auth import AuthService
 from .instance import AppService, InstanceService
+from .members import MemberService
 
 # auto_error=False: a missing header raises InvalidSession / InvalidApiKey
 # (401 via the exception handler in main.py) instead of FastAPI's default 403.
@@ -63,25 +65,41 @@ async def get_current_user(
     return await service.authenticate(token)
 
 
+def get_access_service(
+    instances: InstanceRepository = Depends(get_instance_repository),
+    apps: AppRepository = Depends(get_app_repository),
+) -> AccessService:
+    return AccessService(instances, apps)
+
+
+def get_member_service(
+    access: AccessService = Depends(get_access_service),
+    instances: InstanceRepository = Depends(get_instance_repository),
+    apps: AppRepository = Depends(get_app_repository),
+    users: UserRepository = Depends(get_user_repository),
+) -> MemberService:
+    return MemberService(access, instances, apps, users)
+
+
 def get_instance_service(
+    access: AccessService = Depends(get_access_service),
     instances: InstanceRepository = Depends(get_instance_repository),
 ) -> InstanceService:
-    return InstanceService(instances)
+    return InstanceService(access, instances)
 
 
 def get_app_service(
-    instances: InstanceRepository = Depends(get_instance_repository),
+    access: AccessService = Depends(get_access_service),
     apps: AppRepository = Depends(get_app_repository),
 ) -> AppService:
-    return AppService(instances, apps)
+    return AppService(access, apps)
 
 
 def get_api_key_service(
-    instances: InstanceRepository = Depends(get_instance_repository),
-    apps: AppRepository = Depends(get_app_repository),
+    access: AccessService = Depends(get_access_service),
     api_keys: ApiKeyRepository = Depends(get_api_key_repository),
 ) -> ApiKeyService:
-    return ApiKeyService(instances, apps, api_keys)
+    return ApiKeyService(access, api_keys)
 
 
 def get_app_auth_service(

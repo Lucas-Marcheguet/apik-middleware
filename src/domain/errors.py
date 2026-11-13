@@ -79,3 +79,21 @@ class AppDisabled(Forbidden):
 
 class ApiKeyNotFound(NotFound):
     message = "API key not found"
+
+
+class NotInstanceAdmin(Forbidden):
+    message = "Instance admin rights required"
+
+
+class LastInstanceAdmin(Conflict):
+    message = "An instance must keep at least one admin"
+
+
+class AlreadyInstanceAdmin(Conflict):
+    field = "user"
+    message = "User is already an admin of this instance"
+
+
+class AlreadyAppMember(Conflict):
+    field = "user"
+    message = "User is already a member of this app"

@@ -13,7 +13,9 @@ from adapters.sqlalchemy.database import make_engine, make_session_factory
 from domain.errors import Conflict, Forbidden, NotFound, Unauthorized
 from routes.apps.me import router as app_me_router
 from routes.auth import router as auth_router
+from routes.users.apps import router as apps_router
 from routes.users.instances import router as instances_router
+from routes.users.members import router as members_router
 
 _logger = logging.getLogger(__name__)
 
@@ -117,4 +119,6 @@ async def log_requests(request: Request, call_next):
 
 app.include_router(auth_router)
 app.include_router(instances_router)
+app.include_router(members_router)
+app.include_router(apps_router)
 app.include_router(app_me_router)

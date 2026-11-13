@@ -2,6 +2,9 @@ from dataclasses import asdict, dataclass, field
 from enum import StrEnum
 from typing import Protocol
 
+from domain.access import Role
+from domain.user import User
+
 
 class ApiType(StrEnum):
     """Odoo external API used to talk to an instance."""
@@ -61,4 +64,27 @@ class InstanceRepository(Protocol):
 
     async def delete(self, instance_id: int) -> bool:
         """True if deleted, False if it did not exist. Raises InstanceHasApps."""
+        ...
+
+    # get_for_user / list_for_user above mean "admin of". The methods below
+    # also cover app members (see domain.access.Role).
+
+    async def get_visible(
+        self, instance_id: int, user_id: int
+    ) -> tuple[Instance, Role] | None:
+        """The instance and the user's role on it, or None if it is not visible."""
+        ...
+
+    async def list_visible(self, user_id: int) -> list[tuple[Instance, Role]]:
+        """Visible instances, by id, each once."""
+        ...
+
+    async def list_admins(self, instance_id: int) -> list[User]: ...
+
+    async def add_admin(self, instance_id: int, user_id: int) -> bool:
+        """False if the user is already an admin."""
+        ...
+
+    async def remove_admin(self, instance_id: int, user_id: int) -> bool:
+        """False if the user is not an admin. Raises LastInstanceAdmin."""
         ...

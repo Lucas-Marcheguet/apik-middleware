@@ -1,6 +1,6 @@
 from typing import TYPE_CHECKING
 
-from sqlalchemy import ForeignKey, true
+from sqlalchemy import Column, ForeignKey, Table, true
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from . import BaseModel
@@ -8,6 +8,22 @@ from . import BaseModel
 if TYPE_CHECKING:
     from .api_key import ApiKeyModel
     from .instance import InstanceModel
+
+
+# App members: users who see the app (and its instance) and manage its keys,
+# without being admins of the instance. Rows go away with the app or the user.
+app_users = Table(
+    "app_users",
+    BaseModel.metadata,
+    Column("app_id", ForeignKey("apps.id", ondelete="CASCADE"), primary_key=True),
+    Column(
+        "user_id",
+        ForeignKey("users.id", ondelete="CASCADE"),
+        primary_key=True,
+        # The PK index starts with app_id: lookups by user need their own.
+        index=True,
+    ),
+)
 
 
 class AppModel(BaseModel):
