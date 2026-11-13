@@ -1,0 +1,17 @@
+# Local development database (no TLS: use APP_DB_SSLMODE=disable).
+services:
+  db:
+    image: postgres:latest
+    # Credentials come from the same .env used by the API (Compose reads it for interpolation).
+    environment:
+      POSTGRES_USER: ${APP_DB_USER}
+      POSTGRES_PASSWORD: ${APP_DB_PASSWORD}
+      POSTGRES_DB: ${APP_DB_NAME}
+    ports:
+      - "${APP_DB_PORT:-5432}:5432"
+    healthcheck:
+      # TCP check (-h): the init-time temporary server only listens on the socket.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 2s
+      timeout: 3s
+      retries: 15

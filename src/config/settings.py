@@ -1,0 +1,74 @@
+import os
+from pathlib import Path
+from typing import Literal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from pydantic import SecretStr, field_validator, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_prefix="APP_",
+        env_file=".env",
+        secrets_dir="/run/secrets",
+    )
+    db_user: str = "user"
+    db_password: SecretStr = "password"
+    db_host: str = "localhost"
+    db_port: int = 5432
+    db_name: str = "middleware"
+    db_sslmode: Literal[
+        "disable", "allow", "prefer", "require", "verify-ca", "verify-full"
+    ] = "disable"
+    db_sslrootcert: Path | None = None
+    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
+    session_ttl_minutes: int = 60
+    # Every login answers in (at least) this time, success or failure, so the
+    # response time does not reveal whether the username exists. Must stay above
+    # the real worst-case login duration (argon2 verify + DB queries).
+    login_response_time_ms: int = 500
+    # IANA timezone (e.g. "Europe/Paris") used to render datetimes in API
+    # responses. Storage (timestamptz) and comparisons always stay in UTC.
+    timezone: str = "UTC"
+
+    @field_validator("timezone")
+    @classmethod
+    def check_timezone(cls, value: str) -> str:
+        try:
+            ZoneInfo(value)
+        except (ZoneInfoNotFoundError, ValueError) as exc:
+            raise ValueError(
+                f"unknown timezone {value!r}: expected an IANA name such as "
+                f"'UTC' or 'Europe/Paris'"
+            ) from exc
+        return value
+
+    @property
+    def tzinfo(self) -> ZoneInfo:
+        return ZoneInfo(self.timezone)
+
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls,
+        init_settings,
+        env_settings,
+        dotenv_settings,
+        file_secret_settings,
+    ):
+        # Docker secrets (/run/secrets) only exist in containers: skip them in dev.
+        if os.getenv("APP_ENV") == "dev":
+            return init_settings, env_settings, dotenv_settings
+        return init_settings, env_settings, dotenv_settings, file_secret_settings
+
+    @model_validator(mode="after")
+    def check_ca_cert(self):
+        # verify-ca / verify-full need the CA that signed the Postgres server cert.
+        if self.db_sslmode in ("verify-ca", "verify-full"):
+            if self.db_sslrootcert is None or not self.db_sslrootcert.is_file():
+                raise ValueError(
+                    f"sslmode={self.db_sslmode} requires db_sslrootcert to be an "
+                    f"existing file (got {self.db_sslrootcert})"
+                )
+        return self

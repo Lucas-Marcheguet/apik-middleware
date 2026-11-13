@@ -1,0 +1,100 @@
+import logging
+import time
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, Request, status
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from sqlalchemy import text
+from uvicorn.logging import DefaultFormatter
+
+from config.settings import Settings
+from adapters.sqlalchemy.database import make_engine, make_session_factory
+from domain.errors import InvalidCredentials, InvalidSession, UserAlreadyExists
+from routes.auth import router as auth_router
+
+_logger = logging.getLogger(__name__)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    settings = Settings()
+    engine = make_engine(settings)
+
+    async with engine.connect() as conn:
+        await conn.execute(text("SELECT 1"))
+    app.state.settings = settings
+    app.state.session_factory = make_session_factory(engine)
+
+    # Handle uvicorn colors
+    handler = logging.StreamHandler()
+    handler.setFormatter(
+        DefaultFormatter("%(levelprefix)s %(asctime)s - %(name)s: %(message)s")
+    )
+    logging.basicConfig(level=settings.log_level, handlers=[handler])
+    _logger.debug("Application state initialized with settings and session factory.")
+
+    yield
+    await engine.dispose()
+
+
+app = FastAPI(lifespan=lifespan)
+
+
+@app.exception_handler(InvalidCredentials)
+@app.exception_handler(InvalidSession)
+async def unauthorized_handler(request: Request, exc: InvalidCredentials | InvalidSession):
+    return JSONResponse(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        content={"detail": exc.message},
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+
+
+@app.exception_handler(UserAlreadyExists)
+async def conflict_handler(request: Request, exc: UserAlreadyExists):
+    return JSONResponse(
+        status_code=status.HTTP_409_CONFLICT,
+        content={"detail": exc.message, "field": exc.field},
+    )
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_handler(request: Request, exc: RequestValidationError):
+    """Readable 422: list missing fields and invalid fields separately.
+
+    Unlike FastAPI's default body, the submitted values ("input") are never
+    echoed back, so a password can't leak into a response or a client log.
+    """
+    missing, invalid = [], []
+    for error in exc.errors():
+        # loc is e.g. ("body", "email"), ("query", "page") or ("body",) when
+        # the whole body is absent.
+        source, *path = error["loc"]
+        field = ".".join(str(part) for part in path) or str(source)
+        if error["type"] == "missing":
+            missing.append(field)
+        else:
+            invalid.append({"field": field, "message": error["msg"]})
+    return JSONResponse(
+        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+        content={
+            "detail": "Missing or invalid fields",
+            "missing_fields": missing,
+            "invalid_fields": invalid,
+        },
+    )
+
+
+@app.middleware("http")
+async def log_requests(request: Request, call_next):
+    start_time = time.perf_counter()
+    response = await call_next(request)
+    duration = time.perf_counter() - start_time
+    _logger.info(
+        f"{request.method} {request.url.path} {response.status_code} {duration:.3f}s"
+    )
+    return response
+
+
+app.include_router(auth_router)
