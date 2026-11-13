@@ -1,0 +1,20 @@
+from pydantic import BaseModel, Field
+
+from schemas.common import PartialUpdate, RequestModel
+
+
+class AppCreate(RequestModel):
+    name: str = Field(min_length=1)
+    is_active: bool = True
+
+
+class AppUpdate(PartialUpdate):
+    name: str | None = Field(default=None, min_length=1)
+    is_active: bool | None = None
+
+
+class AppResponse(BaseModel):
+    id: int
+    instance_id: int
+    name: str
+    is_active: bool

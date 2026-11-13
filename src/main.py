@@ -10,8 +10,10 @@ from uvicorn.logging import DefaultFormatter
 
 from config.settings import Settings
 from adapters.sqlalchemy.database import make_engine, make_session_factory
-from domain.errors import InvalidCredentials, InvalidSession, UserAlreadyExists
+from domain.errors import Conflict, Forbidden, NotFound, Unauthorized
+from routes.apps.me import router as app_me_router
 from routes.auth import router as auth_router
+from routes.users.instances import router as instances_router
 
 _logger = logging.getLogger(__name__)
 
@@ -41,18 +43,34 @@ async def lifespan(app: FastAPI):
 app = FastAPI(lifespan=lifespan)
 
 
-@app.exception_handler(InvalidCredentials)
-@app.exception_handler(InvalidSession)
-async def unauthorized_handler(request: Request, exc: InvalidCredentials | InvalidSession):
+# Handlers match the error families of domain/errors.py: every subclass
+# (InvalidSession, InstanceNotFound, InstanceHasApps, ...) is covered.
+@app.exception_handler(Unauthorized)
+async def unauthorized_handler(request: Request, exc: Unauthorized):
+    headers = {"WWW-Authenticate": exc.auth_scheme} if exc.auth_scheme else None
     return JSONResponse(
         status_code=status.HTTP_401_UNAUTHORIZED,
         content={"detail": exc.message},
-        headers={"WWW-Authenticate": "Bearer"},
+        headers=headers,
     )
 
 
-@app.exception_handler(UserAlreadyExists)
-async def conflict_handler(request: Request, exc: UserAlreadyExists):
+@app.exception_handler(Forbidden)
+async def forbidden_handler(request: Request, exc: Forbidden):
+    return JSONResponse(
+        status_code=status.HTTP_403_FORBIDDEN, content={"detail": exc.message}
+    )
+
+
+@app.exception_handler(NotFound)
+async def not_found_handler(request: Request, exc: NotFound):
+    return JSONResponse(
+        status_code=status.HTTP_404_NOT_FOUND, content={"detail": exc.message}
+    )
+
+
+@app.exception_handler(Conflict)
+async def conflict_handler(request: Request, exc: Conflict):
     return JSONResponse(
         status_code=status.HTTP_409_CONFLICT,
         content={"detail": exc.message, "field": exc.field},
@@ -98,3 +116,5 @@ async def log_requests(request: Request, call_next):
 
 
 app.include_router(auth_router)
+app.include_router(instances_router)
+app.include_router(app_me_router)

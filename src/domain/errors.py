@@ -1,26 +1,81 @@
-class InvalidCredentials(Exception):
-    def __init__(self, message: str = "Invalid credentials provided"):
-        self.message = message
+class DomainError(Exception):
+    """Base of business errors. Each family maps to one HTTP status in main.py."""
+
+    message = "Domain error"
+
+    def __init__(self, message: str | None = None):
+        if message is not None:
+            self.message = message
         super().__init__(self.message)
 
 
-class InvalidSession(Exception):
-    def __init__(self, message: str = "Invalid session provided"):
-        self.message = message
-        super().__init__(self.message)
+class Unauthorized(DomainError):
+    """-> 401. `auth_scheme`: value of the WWW-Authenticate header, if any."""
+
+    auth_scheme: str | None = "Bearer"
 
 
-class UserAlreadyExists(Exception):
+class Forbidden(DomainError):
+    """-> 403: authenticated, but not allowed."""
+
+
+class NotFound(DomainError):
+    """-> 404"""
+
+
+class Conflict(DomainError):
+    """-> 409. `field`: the offending input field, when known."""
+
+    field: str | None = None
+
+
+class InvalidCredentials(Unauthorized):
+    message = "Invalid credentials provided"
+
+
+class InvalidSession(Unauthorized):
+    message = "Invalid session provided"
+
+
+class UserAlreadyExists(Conflict):
     def __init__(self, field: str | None = None):
         # field: "username" / "email" when known, None otherwise.
         self.field = field
-        self.message = (
+        super().__init__(
             f"A user with this {field} already exists" if field else "User already exists"
         )
-        super().__init__(self.message)
 
 
-class UserNotFound(Exception):
-    def __init__(self, message: str = "User not found"):
-        self.message = message
-        super().__init__(self.message)
+class UserNotFound(NotFound):
+    message = "User not found"
+
+
+class InstanceNotFound(NotFound):
+    message = "Instance not found"
+
+
+class InstanceAlreadyExists(Conflict):
+    field = "name"
+    message = "An instance with this name already exists"
+
+
+class InstanceHasApps(Conflict):
+    message = "Instance still has apps: delete them first"
+
+
+class AppNotFound(NotFound):
+    message = "App not found"
+
+
+class InvalidApiKey(Unauthorized):
+    # X-API-Key is not a standard HTTP auth scheme: no WWW-Authenticate header.
+    auth_scheme = None
+    message = "Invalid API key"
+
+
+class AppDisabled(Forbidden):
+    message = "App is disabled"
+
+
+class ApiKeyNotFound(NotFound):
+    message = "API key not found"

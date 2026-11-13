@@ -1,20 +1,30 @@
 from datetime import timedelta
 
 from fastapi import Depends, Request
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from fastapi.security import APIKeyHeader, HTTPAuthorizationCredentials, HTTPBearer
 
 from adapters.argon2.security import get_password_hasher
+from adapters.sqlalchemy.api_key import get_api_key_repository
+from adapters.sqlalchemy.instance import get_app_repository, get_instance_repository
 from adapters.sqlalchemy.user import get_user_repository, get_user_session_repository
 from config.settings import Settings
-from domain.errors import InvalidSession
+from domain.api_key import ApiKeyRepository
+from domain.app import App, AppRepository
+from domain.errors import InvalidApiKey, InvalidSession
+from domain.instance import InstanceRepository
 from domain.security import PasswordHasherRepository
 from domain.user import User, UserRepository, UserSessionRepository
 
+from .api_key import ApiKeyService, AppAuthService
 from .auth import AuthService
+from .instance import AppService, InstanceService
 
-# auto_error=False: a missing header raises InvalidSession (401 via the
-# exception handler in main.py) instead of FastAPI's default 403.
+# auto_error=False: a missing header raises InvalidSession / InvalidApiKey
+# (401 via the exception handler in main.py) instead of FastAPI's default 403.
+# Users authenticate with `Authorization: Bearer`, apps with `X-API-Key`:
+# a credential of one kind is never accepted on the other side.
 _bearer = HTTPBearer(auto_error=False)
+_api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
 
 
 def get_settings(request: Request) -> Settings:
@@ -51,3 +61,41 @@ async def get_current_user(
     service: AuthService = Depends(get_auth_service),
 ) -> User:
     return await service.authenticate(token)
+
+
+def get_instance_service(
+    instances: InstanceRepository = Depends(get_instance_repository),
+) -> InstanceService:
+    return InstanceService(instances)
+
+
+def get_app_service(
+    instances: InstanceRepository = Depends(get_instance_repository),
+    apps: AppRepository = Depends(get_app_repository),
+) -> AppService:
+    return AppService(instances, apps)
+
+
+def get_api_key_service(
+    instances: InstanceRepository = Depends(get_instance_repository),
+    apps: AppRepository = Depends(get_app_repository),
+    api_keys: ApiKeyRepository = Depends(get_api_key_repository),
+) -> ApiKeyService:
+    return ApiKeyService(instances, apps, api_keys)
+
+
+def get_app_auth_service(
+    apps: AppRepository = Depends(get_app_repository),
+    api_keys: ApiKeyRepository = Depends(get_api_key_repository),
+) -> AppAuthService:
+    return AppAuthService(apps, api_keys)
+
+
+async def get_current_app(
+    raw_key: str | None = Depends(_api_key_header),
+    service: AppAuthService = Depends(get_app_auth_service),
+) -> App:
+    """The app calling the route, from the `X-API-Key` header."""
+    if not raw_key:
+        raise InvalidApiKey("Missing API key")
+    return await service.authenticate(raw_key)

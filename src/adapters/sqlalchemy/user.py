@@ -10,10 +10,8 @@ from adapters.sqlalchemy.models.user import UserModel, UserSessionModel
 from domain.errors import UserAlreadyExists
 from domain.user import User, UserRepository, UserSession, UserSessionRepository
 
-from .base import SqlBaseRepository
+from .base import UNIQUE_VIOLATION, SqlBaseRepository, violation
 
-_UNIQUE_VIOLATION = "23505"  # Postgres SQLSTATE
-# Constraint names come from NAMING_CONVENTION (models/__init__.py).
 _UNIQUE_CONSTRAINT_FIELDS = {
     "uq_users_username": "username",
     "uq_users_email": "email",
@@ -54,10 +52,9 @@ class SqlUserRepository(SqlBaseRepository):
             await super().create(model)
         except IntegrityError as exc:
             await self.db_session.rollback()
-            if getattr(exc.orig, "sqlstate", None) != _UNIQUE_VIOLATION:
+            sqlstate, constraint = violation(exc)
+            if sqlstate != UNIQUE_VIOLATION:
                 raise
-            diag = getattr(exc.orig, "diag", None)
-            constraint = getattr(diag, "constraint_name", None)
             raise UserAlreadyExists(_UNIQUE_CONSTRAINT_FIELDS.get(constraint)) from exc
         return self._to_domain(model)
 

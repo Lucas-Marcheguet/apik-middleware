@@ -1,5 +1,22 @@
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+
+# Postgres SQLSTATE codes (https://www.postgresql.org/docs/current/errcodes-appendix.html)
+UNIQUE_VIOLATION = "23505"
+RESTRICT_VIOLATION = "23001"
+FOREIGN_KEY_VIOLATION = "23503"
+
+
+def violation(exc: IntegrityError) -> tuple[str | None, str | None]:
+    """(sqlstate, constraint name) of a psycopg IntegrityError.
+
+    Constraint names come from NAMING_CONVENTION (models/__init__.py), so they
+    are stable and can be matched to turn DB errors into domain errors.
+    """
+    orig = exc.orig
+    diag = getattr(orig, "diag", None)
+    return getattr(orig, "sqlstate", None), getattr(diag, "constraint_name", None)
 
 
 class SqlBaseRepository:

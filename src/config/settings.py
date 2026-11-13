@@ -3,7 +3,8 @@ from pathlib import Path
 from typing import Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import SecretStr, field_validator, model_validator
+from cryptography.fernet import Fernet
+from pydantic import AliasChoices, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -31,6 +32,27 @@ class Settings(BaseSettings):
     # IANA timezone (e.g. "Europe/Paris") used to render datetimes in API
     # responses. Storage (timestamptz) and comparisons always stay in UTC.
     timezone: str = "UTC"
+    # Fernet key for EncryptedString columns. Generated into .env by `uv run dev`
+    # if missing; must be provided explicitly in production.
+    # WARNING: losing or changing it makes already-encrypted data unreadable.
+    # ENCRYPTION_KEY (unprefixed) is still accepted for backward compatibility.
+    encryption_key: SecretStr | None = Field(
+        default=None,
+        validation_alias=AliasChoices("APP_ENCRYPTION_KEY", "ENCRYPTION_KEY"),
+    )
+
+    @field_validator("encryption_key")
+    @classmethod
+    def check_encryption_key(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is not None:
+            try:
+                Fernet(value.get_secret_value())
+            except ValueError as exc:
+                raise ValueError(
+                    "invalid encryption key: expected a Fernet key "
+                    "(32 url-safe base64-encoded bytes)"
+                ) from exc
+        return value
 
     @field_validator("timezone")
     @classmethod
