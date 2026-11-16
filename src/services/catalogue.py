@@ -25,7 +25,7 @@ class CatalogueService:
 
     async def list_models(self, user: User, instance_id: int) -> list[CatalogueEntry]:
         await self.access.instance(user, instance_id)
-        return await self.catalogue.list(instance_id)
+        return await self.catalogue.list_entries(instance_id)
 
     async def sync(self, user: User, instance_id: int) -> SyncResult:
         instance = await self.access.admin_instance(user, instance_id)

@@ -32,7 +32,7 @@ class SqlCatalogueRepository(SqlBaseRepository):
             is_available=model.is_available,
         )
 
-    async def list(self, instance_id: int) -> list[CatalogueEntry]:
+    async def list_entries(self, instance_id: int) -> list[CatalogueEntry]:
         models = await self.db_session.scalars(
             select(CatalogueEntryModel)
             .where(CatalogueEntryModel.instance_id == instance_id)

@@ -33,7 +33,7 @@ class SyncResult:
 
 
 class CatalogueRepository(Protocol):
-    async def list(self, instance_id: int) -> list[CatalogueEntry]:
+    async def list_entries(self, instance_id: int) -> list[CatalogueEntry]:
         """The instance's entries, ordered by model."""
 
     async def get(self, instance_id: int, entry_id: int) -> CatalogueEntry | None: ...
