@@ -21,6 +21,7 @@ from domain.errors import (
     Unprocessable,
 )
 from domain.network import OutboundPolicy
+from routes.apps.json2 import router as json2_router
 from routes.apps.me import router as app_me_router
 from routes.auth import router as auth_router
 from routes.users.apps import router as apps_router
@@ -159,3 +160,4 @@ app.include_router(catalogue_router)
 app.include_router(members_router)
 app.include_router(apps_router)
 app.include_router(app_me_router)
+app.include_router(json2_router)
