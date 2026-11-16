@@ -18,6 +18,16 @@ from domain.network import OutboundPolicy
         "http://[::ffff:10.0.0.1]",
         "http://0.0.0.0",
         "http://224.0.0.1",
+        "http://[64:ff9b::a00:1]",
+        "http://[64:ff9b::7f00:1]",
+        "http://[64:ff9b::a9fe:a9fe]",
+        "http://[::7f00:1]",
+        "http://[::a00:1]",
+        "http://[::ffff:0:a00:1]",
+        "http://[fec0::1]",
+        "http://[64:ff9b:1::1]",
+        "http://[2002:a00:1::1]",
+        "http://[2001::1]",
     ],
 )
 def test_check_url_refuses(url):

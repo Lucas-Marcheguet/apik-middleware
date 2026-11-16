@@ -21,9 +21,38 @@ def _unwrap(ip: IPAddress) -> IPAddress:
     return ip
 
 
+_NAT64 = IPv6Network("64:ff9b::/96")
+_NAT64_LOCAL_USE = IPv6Network("64:ff9b:1::/48")
+_SIIT = IPv6Network("::ffff:0:0:0/96")
+_IPV4_COMPATIBLE = IPv6Network("::/96")
+_SITE_LOCAL = IPv6Network("fec0::/10")
+
+
+def _embedded_ipv4(ip: IPv6Address) -> IPv4Address | None:
+    """The IPv4 address an IPv6 transition form carries, if it is one."""
+    if ip.ipv4_mapped is not None:
+        return ip.ipv4_mapped
+    if ip.sixtofour is not None:
+        return ip.sixtofour
+    low32 = IPv4Address(int(ip) & 0xFFFFFFFF)
+    if ip in _NAT64 or ip in _SIIT:
+        return low32
+    if ip in _IPV4_COMPATIBLE and int(ip) > 1:  # "::" and "::1" stay refused
+        return low32
+    return None
+
+
 def is_public(ip: IPAddress) -> bool:
-    """Fail closed: anything that is not globally routable is refused."""
-    ip = _unwrap(ip)
+    """Fail closed: anything that is not globally routable is refused.
+
+    IPv6 forms embedding an IPv4 address are judged on that IPv4 address.
+    """
+    if isinstance(ip, IPv6Address):
+        embedded = _embedded_ipv4(ip)
+        if embedded is not None:
+            return is_public(embedded)
+        if ip.teredo is not None or ip in _NAT64_LOCAL_USE or ip in _SITE_LOCAL:
+            return False
     return ip.is_global and not ip.is_multicast
 
 

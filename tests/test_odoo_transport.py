@@ -71,3 +71,20 @@ async def test_client_settings():
     async with make_odoo_http_client(Settings(), OutboundPolicy()) as client:
         assert client.follow_redirects is False
         assert client.timeout == httpx.Timeout(Settings().odoo_timeout_seconds)
+        limits = httpx.Limits(
+            max_connections=100, max_keepalive_connections=20, keepalive_expiry=5.0
+        )
+        pool = client._transport._pool
+        assert pool._max_connections == limits.max_connections
+        assert pool._max_keepalive_connections == limits.max_keepalive_connections
+        assert pool._keepalive_expiry == limits.keepalive_expiry
+
+
+async def test_rejects_nat64_resolution_of_private_target():
+    inner = FakeInner()
+    backend = GuardedNetworkBackend(
+        OutboundPolicy(), inner, resolver_returning("64:ff9b::a9fe:a9fe")
+    )
+    with pytest.raises(httpcore.ConnectError, match="not allowed"):
+        await backend.connect_tcp("odoo.example.com", 443)
+    assert inner.calls == []

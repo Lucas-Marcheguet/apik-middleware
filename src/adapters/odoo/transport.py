@@ -81,8 +81,15 @@ class OdooTransport(httpx.AsyncHTTPTransport):
         super().__init__(trust_env=False)
         # httpx 0.28 has no `network_backend` parameter, so the pool it built is
         # replaced by one using the guarded backend (hence the httpx<0.29 pin).
+        # httpx's client defaults (DEFAULT_LIMITS), not httpcore's.
+        limits = httpx.Limits(
+            max_connections=100, max_keepalive_connections=20, keepalive_expiry=5.0
+        )
         self._pool = httpcore.AsyncConnectionPool(
             ssl_context=httpx.create_ssl_context(trust_env=False),
+            max_connections=limits.max_connections,
+            max_keepalive_connections=limits.max_keepalive_connections,
+            keepalive_expiry=limits.keepalive_expiry,
             network_backend=backend or GuardedNetworkBackend(policy),
         )
 
