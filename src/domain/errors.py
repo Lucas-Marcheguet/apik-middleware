@@ -119,6 +119,19 @@ class InstanceUrlInvalid(Unprocessable):
     message = "URL must use http or https and include a host"
 
 
+class CatalogueModelNotFound(NotFound):
+    message = "Model not found"
+
+
+class CatalogueModelExists(Conflict):
+    field = "model"
+    message = "This model is already in the catalogue"
+
+
+class SyncedModelNotDeletable(Conflict):
+    message = "Synchronised models cannot be deleted: they come back at the next sync"
+
+
 class OdooError(DomainError):
     """-> `gateway_status` (502 by default): the Odoo instance failed or refused."""
 

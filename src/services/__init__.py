@@ -4,21 +4,26 @@ from fastapi import Depends, Request
 from fastapi.security import APIKeyHeader, HTTPAuthorizationCredentials, HTTPBearer
 
 from adapters.argon2.security import get_password_hasher
+from adapters.odoo import get_odoo_client_factory
 from adapters.sqlalchemy.api_key import get_api_key_repository
+from adapters.sqlalchemy.catalogue import get_catalogue_repository
 from adapters.sqlalchemy.instance import get_app_repository, get_instance_repository
 from adapters.sqlalchemy.user import get_user_repository, get_user_session_repository
 from config.settings import Settings
 from domain.api_key import ApiKeyRepository
 from domain.app import App, AppRepository
+from domain.catalogue import CatalogueRepository
 from domain.errors import InvalidApiKey, InvalidSession
 from domain.instance import InstanceRepository
 from domain.network import OutboundPolicy
+from domain.odoo import OdooClientFactory
 from domain.security import PasswordHasherRepository
 from domain.user import User, UserRepository, UserSessionRepository
 
 from .access import AccessService
 from .api_key import ApiKeyService, AppAuthService
 from .auth import AuthService
+from .catalogue import CatalogueService
 from .instance import AppService, InstanceService
 from .members import MemberService
 
@@ -87,12 +92,21 @@ def get_member_service(
     return MemberService(access, instances, apps, users)
 
 
+def get_catalogue_service(
+    access: AccessService = Depends(get_access_service),
+    catalogue: CatalogueRepository = Depends(get_catalogue_repository),
+    odoo: OdooClientFactory = Depends(get_odoo_client_factory),
+) -> CatalogueService:
+    return CatalogueService(access, catalogue, odoo)
+
+
 def get_instance_service(
     access: AccessService = Depends(get_access_service),
     instances: InstanceRepository = Depends(get_instance_repository),
     policy: OutboundPolicy = Depends(get_outbound_policy),
+    catalogue: CatalogueService = Depends(get_catalogue_service),
 ) -> InstanceService:
-    return InstanceService(access, instances, policy)
+    return InstanceService(access, instances, policy, catalogue)
 
 
 def get_app_service(

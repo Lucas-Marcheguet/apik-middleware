@@ -1,11 +1,15 @@
 from domain.access import Role
 from domain.app import App, AppChanges, AppRepository, NewApp
-from domain.errors import AppNotFound, InstanceNotFound
+from domain.errors import AppNotFound, InstanceNotFound, OdooError
 from domain.instance import Instance, InstanceChanges, InstanceRepository, NewInstance
 from domain.network import OutboundPolicy
 from domain.user import User
 
 from .access import AccessService
+from .catalogue import CatalogueService
+
+# Changing one of these changes what Odoo sees: the catalogue is re-synced.
+CONNECTION_FIELDS = {"url", "odoo_db", "api_type", "odoo_login", "api_key"}
 
 
 class InstanceService:
@@ -18,10 +22,12 @@ class InstanceService:
         access: AccessService,
         instances: InstanceRepository,
         policy: OutboundPolicy,
+        catalogue: CatalogueService,
     ):
         self.access = access
         self.instances = instances
         self.policy = policy
+        self.catalogue = catalogue
 
     async def list_instances(self, user: User) -> list[tuple[Instance, Role]]:
         return await self.instances.list_visible(user.id)
@@ -32,7 +38,17 @@ class InstanceService:
     async def create_instance(self, user: User, data: NewInstance) -> Instance:
         self.policy.check_url(data.url)
         # The creator becomes the first admin of the new instance.
-        return await self.instances.create(data, owner_id=user.id)
+        instance = await self.instances.create(data, owner_id=user.id)
+        return await self._sync_after_save(user, instance)
+
+    async def _sync_after_save(self, user: User, instance: Instance) -> Instance:
+        """Sync the catalogue; a failure never blocks the save (spec §5.2) and is
+        reported in the returned instance (models_sync_error)."""
+        try:
+            await self.catalogue.run_sync(instance)
+        except OdooError:
+            pass  # already recorded on the instance by run_sync
+        return (await self.access.instance(user, instance.id))[0]
 
     async def update_instance(
         self, user: User, instance_id: int, changes: InstanceChanges
@@ -43,6 +59,8 @@ class InstanceService:
         updated = await self.instances.update(instance_id, changes)
         if updated is None:  # deleted in the meantime
             raise InstanceNotFound()
+        if CONNECTION_FIELDS & changes.as_dict().keys():
+            return await self._sync_after_save(user, updated)
         return updated
 
     async def delete_instance(self, user: User, instance_id: int) -> None:

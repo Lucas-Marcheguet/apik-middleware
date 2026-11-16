@@ -1,0 +1,171 @@
+from datetime import datetime
+
+from fastapi import Depends
+from sqlalchemy import delete, select, update
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from adapters.sqlalchemy.database import get_session
+from adapters.sqlalchemy.models.catalogue import CatalogueEntryModel
+from adapters.sqlalchemy.models.instance import InstanceModel
+from domain.catalogue import (
+    CatalogueEntry,
+    CatalogueRepository,
+    ModelSource,
+    SyncResult,
+)
+from domain.errors import CatalogueModelExists
+from domain.odoo import OdooModelInfo
+
+from .base import UNIQUE_VIOLATION, SqlBaseRepository, violation
+
+
+class SqlCatalogueRepository(SqlBaseRepository):
+    @staticmethod
+    def _to_domain(model: CatalogueEntryModel) -> CatalogueEntry:
+        return CatalogueEntry(
+            id=model.id,
+            instance_id=model.instance_id,
+            model=model.model,
+            name=model.name,
+            source=ModelSource(model.source),
+            is_available=model.is_available,
+        )
+
+    async def list(self, instance_id: int) -> list[CatalogueEntry]:
+        models = await self.db_session.scalars(
+            select(CatalogueEntryModel)
+            .where(CatalogueEntryModel.instance_id == instance_id)
+            .order_by(CatalogueEntryModel.model)
+        )
+        return [self._to_domain(model) for model in models]
+
+    async def get(self, instance_id: int, entry_id: int) -> CatalogueEntry | None:
+        model = await self.get_model(instance_id, entry_id)
+        return self._to_domain(model) if model else None
+
+    async def get_model(
+        self, instance_id: int, entry_id: int
+    ) -> CatalogueEntryModel | None:
+        return await self.db_session.scalar(
+            select(CatalogueEntryModel).where(
+                CatalogueEntryModel.instance_id == instance_id,
+                CatalogueEntryModel.id == entry_id,
+            )
+        )
+
+    async def add_manual(
+        self, instance_id: int, model: str, name: str | None
+    ) -> CatalogueEntry:
+        entry = CatalogueEntryModel(
+            instance_id=instance_id,
+            model=model,
+            name=name,
+            source=ModelSource.MANUAL.value,
+            is_available=True,
+        )
+        self.db_session.add(entry)
+        try:
+            await self.db_session.commit()
+        except IntegrityError as exc:
+            await self.db_session.rollback()
+            if violation(exc) == (UNIQUE_VIOLATION, "uq_instance_models_instance_id"):
+                raise CatalogueModelExists() from exc
+            raise
+        return self._to_domain(entry)
+
+    async def delete(self, instance_id: int, entry_id: int) -> bool:
+        result = await self.db_session.execute(
+            delete(CatalogueEntryModel).where(
+                CatalogueEntryModel.instance_id == instance_id,
+                CatalogueEntryModel.id == entry_id,
+            )
+        )
+        await self.db_session.commit()
+        return result.rowcount > 0
+
+    async def apply_sync(
+        self, instance_id: int, models: list[OdooModelInfo], synced_at: datetime
+    ) -> SyncResult:
+        # The instance row lock serialises concurrent syncs: the second one
+        # waits, then sees the first one's entries (READ COMMITTED) instead of
+        # inserting the same models twice.
+        await self.db_session.execute(
+            select(InstanceModel.id)
+            .where(InstanceModel.id == instance_id)
+            .with_for_update()
+        )
+        existing = {
+            entry.model: entry
+            for entry in await self.db_session.scalars(
+                select(CatalogueEntryModel).where(
+                    CatalogueEntryModel.instance_id == instance_id
+                )
+            )
+        }
+        incoming = {info.model: info for info in models}  # last wins
+
+        added = updated = unavailable = 0
+        for info in incoming.values():
+            name = info.name or None
+            entry = existing.get(info.model)
+            if entry is None:
+                self.db_session.add(
+                    CatalogueEntryModel(
+                        instance_id=instance_id,
+                        model=info.model,
+                        name=name,
+                        source=ModelSource.SYNC.value,
+                        is_available=True,
+                    )
+                )
+                added += 1
+                continue
+            if (
+                entry.name != name
+                or entry.source != ModelSource.SYNC.value
+                or not entry.is_available
+            ):
+                entry.name = name
+                entry.source = ModelSource.SYNC.value
+                entry.is_available = True
+                updated += 1
+        for model, entry in existing.items():
+            if (
+                model not in incoming
+                and entry.source == ModelSource.SYNC.value
+                and entry.is_available
+            ):
+                entry.is_available = False
+                unavailable += 1
+
+        await self.db_session.execute(
+            update(InstanceModel)
+            .where(InstanceModel.id == instance_id)
+            .values(models_synced_at=synced_at, models_sync_error=None)
+        )
+        await self.db_session.commit()
+        return SyncResult(
+            added=added,
+            updated=updated,
+            unavailable=unavailable,
+            total=len(incoming),
+            synced_at=synced_at,
+        )
+
+    async def record_sync_error(self, instance_id: int, error: str) -> None:
+        await self.db_session.execute(
+            update(InstanceModel)
+            .where(InstanceModel.id == instance_id)
+            .values(models_sync_error=error)
+        )
+        await self.db_session.commit()
+
+    async def release_connection(self) -> None:
+        await self.db_session.commit()
+
+
+def get_catalogue_repository(
+    session: AsyncSession = Depends(get_session),
+) -> CatalogueRepository:
+    return SqlCatalogueRepository(session)
