@@ -1,6 +1,7 @@
+from datetime import datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import Column, ForeignKey, Table, true
+from sqlalchemy import Column, DateTime, ForeignKey, Table, true
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from . import BaseModel
@@ -35,6 +36,8 @@ class AppModel(BaseModel):
     instance: Mapped["InstanceModel"] = relationship(back_populates="apps")
     name: Mapped[str] = mapped_column()
     is_active: Mapped[bool] = mapped_column(default=True, server_default=true())
+    # End of the app's debug window (bodies recorded until then); NULL = off.
+    debug_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     # passive_deletes: the DB cascade (api_keys.app_id ON DELETE CASCADE)
     # removes the keys; the ORM does not load them first.

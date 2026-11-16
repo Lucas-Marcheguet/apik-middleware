@@ -1,3 +1,5 @@
+from datetime import datetime
+
 from pydantic import BaseModel, Field
 
 from schemas.common import PartialUpdate, RequestModel
@@ -18,3 +20,4 @@ class AppResponse(BaseModel):
     instance_id: int
     name: str
     is_active: bool
+    debug_until: datetime | None = None

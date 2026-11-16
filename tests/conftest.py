@@ -17,6 +17,7 @@ os.environ["APP_DB_NAME"] = f"{Settings().db_name}_test"
 
 from collections.abc import AsyncIterator, Awaitable, Callable  # noqa: E402
 from dataclasses import dataclass  # noqa: E402
+from datetime import date, datetime, timezone  # noqa: E402
 from typing import Any  # noqa: E402
 
 import httpx  # noqa: E402
@@ -27,6 +28,7 @@ from sqlalchemy import text  # noqa: E402
 
 import cli  # noqa: E402
 from adapters.odoo import get_odoo_client_factory  # noqa: E402
+from adapters.sqlalchemy.partitions import ensure_partitions  # noqa: E402
 from domain.errors import OdooError  # noqa: E402
 from domain.instance import Instance  # noqa: E402
 from domain.odoo import OdooModelInfo  # noqa: E402
@@ -43,6 +45,8 @@ TABLES = [
     "app_users",
     "api_keys",
     "api_key_permissions",
+    "call_logs",
+    "call_log_payloads",
 ]
 
 
@@ -118,6 +122,16 @@ _fake_odoo = FakeOdoo()
 async def client(test_database) -> AsyncIterator[httpx.AsyncClient]:
     app.dependency_overrides[get_odoo_client_factory] = lambda: _fake_odoo
     async with app.router.lifespan_context(app):
+        # The test DB is migrated once and then reused: make sure the current
+        # month and the next two have a call_logs partition, whenever it was
+        # first migrated.
+        today = datetime.now(timezone.utc).date()
+        async with app.state.session_factory() as session:
+            index = today.year * 12 + today.month - 1 + 2  # current month + 2
+            await ensure_partitions(
+                session, today, date(index // 12, index % 12 + 1, 1)
+            )
+            await session.commit()
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:
             yield c

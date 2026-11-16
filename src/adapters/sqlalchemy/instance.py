@@ -258,6 +258,7 @@ class SqlAppRepository(SqlBaseRepository):
             instance_id=model.instance_id,
             name=model.name,
             is_active=model.is_active,
+            debug_until=model.debug_until,
         )
 
     async def get(self, instance_id: int, app_id: int) -> App | None:

@@ -70,4 +70,4 @@ class BaseModel(AsyncAttrs, DeclarativeBase):
 # are configured: relationships reference each other by class name across
 # modules (e.g. UserModel.instances -> InstanceModel), and the app itself only
 # imports models.user. Kept at the bottom: the modules import BaseModel above.
-from . import api_key, app, catalogue, instance, permission, user  # noqa: E402, F401
+from . import api_key, app, call_log, catalogue, instance, permission, user  # noqa: E402, F401

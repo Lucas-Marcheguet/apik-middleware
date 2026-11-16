@@ -38,6 +38,10 @@ class Settings(BaseSettings):
     odoo_timeout_seconds: float = Field(default=60, gt=0)
     odoo_max_response_bytes: int = Field(default=50 * 1024 * 1024, gt=0)
     odoo_allowed_hosts: str = ""
+    # Call logs (Lot 5): metadata kept log_retention_days, debug-window bodies
+    # log_payload_retention_days.
+    log_retention_days: int = Field(default=180, gt=0)
+    log_payload_retention_days: int = Field(default=7, gt=0)
     # Fernet key for EncryptedString columns. Generated into .env by `uv run dev`
     # if missing; must be provided explicitly in production.
     # WARNING: losing or changing it makes already-encrypted data unreadable.

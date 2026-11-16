@@ -1,4 +1,5 @@
 from dataclasses import asdict, dataclass
+from datetime import datetime
 from typing import Protocol
 
 from domain.user import User
@@ -10,6 +11,7 @@ class App:
     instance_id: int
     name: str
     is_active: bool
+    debug_until: datetime | None = None
 
 
 @dataclass
