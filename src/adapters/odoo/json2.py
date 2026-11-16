@@ -5,22 +5,24 @@ from typing import Any
 import httpx
 
 from adapters.odoo.rows import model_infos
-from adapters.odoo.transport import odoo_post
+from adapters.odoo.transport import OdooLimits, odoo_post
 from domain.errors import OdooAuthFailed, OdooCallError, OdooUnreachable
 from domain.instance import Instance
 from domain.odoo import OdooModelInfo
 
 
 class Json2OdooClient:
-    def __init__(self, instance: Instance, http: httpx.AsyncClient):
+    def __init__(self, instance: Instance, http: httpx.AsyncClient, limits: OdooLimits):
         self._instance = instance
         self._http = http
+        self._limits = limits
 
     async def _post(self, model: str, method: str, body: dict[str, Any]) -> Any:
         inst = self._instance
         response = await odoo_post(
             self._http,
             f"{inst.url.rstrip('/')}/json/2/{model}/{method}",
+            self._limits,
             json=body,
             headers={
                 "Authorization": f"bearer {inst.api_key}",

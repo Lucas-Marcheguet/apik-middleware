@@ -1,10 +1,10 @@
 import asyncio
-import xmlrpc.client
 from xmlrpc.client import Fault, dumps, loads
 
 import httpx
 import pytest
 
+from adapters.odoo.transport import OdooLimits
 from adapters.odoo.xmlrpc import UidCache, XmlRpcOdooClient, fault_to_error
 from domain.errors import (
     InstanceMisconfigured,
@@ -15,6 +15,9 @@ from domain.errors import (
 )
 from domain.instance import ApiType, Instance
 from domain.odoo import OdooModelInfo
+
+
+LIMITS = OdooLimits(timeout_seconds=5, max_response_bytes=10_000)
 
 
 def make_instance(**overrides) -> Instance:
@@ -54,7 +57,9 @@ class FakeOdoo:
 
 def client_for(odoo, instance=None, uids=None) -> XmlRpcOdooClient:
     http = httpx.AsyncClient(transport=httpx.MockTransport(odoo))
-    return XmlRpcOdooClient(instance or make_instance(), http, uids or UidCache())
+    return XmlRpcOdooClient(
+        instance or make_instance(), http, uids or UidCache(), LIMITS
+    )
 
 
 async def test_list_models():
@@ -165,7 +170,11 @@ async def test_missing_login():
     "handler, error, text",
     [
         (lambda r: (_ for _ in ()).throw(httpx.ReadTimeout("slow")), OdooTimeout, None),
-        (lambda r: (_ for _ in ()).throw(httpx.ConnectError("boom")), OdooUnreachable, "boom"),
+        (
+            lambda r: (_ for _ in ()).throw(httpx.ConnectError("boom")),
+            OdooUnreachable,
+            "connection failed",
+        ),
         (lambda r: httpx.Response(302, headers={"location": "https://x/"}), OdooUnreachable, "redirect"),
         (lambda r: httpx.Response(500), OdooUnreachable, "HTTP 500"),
         (lambda r: httpx.Response(200, content=b"<html>nope"), OdooUnreachable, "not XML-RPC"),
@@ -173,7 +182,7 @@ async def test_missing_login():
 )
 async def test_transport_errors(handler, error, text):
     http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    client = XmlRpcOdooClient(make_instance(), http, UidCache())
+    client = XmlRpcOdooClient(make_instance(), http, UidCache(), LIMITS)
     with pytest.raises(error) as info:
         await client.list_models()
     if text:

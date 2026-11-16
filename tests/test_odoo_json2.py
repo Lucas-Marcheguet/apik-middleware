@@ -5,6 +5,7 @@ import pytest
 
 from adapters.odoo import HttpOdooClientFactory
 from adapters.odoo.json2 import Json2OdooClient
+from adapters.odoo.transport import OdooLimits
 from adapters.odoo.xmlrpc import UidCache, XmlRpcOdooClient
 from domain.errors import OdooAuthFailed, OdooCallError, OdooUnreachable
 from domain.instance import ApiType, Instance
@@ -24,9 +25,12 @@ def make_instance(**overrides) -> Instance:
     return Instance(**values)
 
 
+LIMITS = OdooLimits(timeout_seconds=5, max_response_bytes=10_000)
+
+
 def make_client(handler) -> tuple[Json2OdooClient, httpx.AsyncClient]:
     http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    return Json2OdooClient(make_instance(), http), http
+    return Json2OdooClient(make_instance(), http, LIMITS), http
 
 
 async def test_request_shape():
@@ -130,7 +134,7 @@ async def test_non_json_answers(status):
 
 async def test_factory_picks_adapter():
     http = httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(200)))
-    factory = HttpOdooClientFactory(http, UidCache())
+    factory = HttpOdooClientFactory(http, UidCache(), LIMITS)
     xmlrpc = factory.for_instance(
         make_instance(api_type=ApiType.XMLRPC, odoo_login="bot")
     )
@@ -145,4 +149,48 @@ async def test_list_models_malformed_answer(body):
     client, http = make_client(lambda request: httpx.Response(200, json=body))
     with pytest.raises(OdooUnreachable):
         await client.list_models()
+    await http.aclose()
+
+
+async def test_rejected_header_never_quotes_the_key():
+    # h11 refuses a header value with trailing whitespace and quotes it whole.
+    key = "SECRETKEY "
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.LocalProtocolError(
+            f"Illegal header value {request.headers['authorization'].encode()!r}"
+        )
+
+    http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    client = Json2OdooClient(make_instance(api_key=key), http, LIMITS)
+    with pytest.raises(OdooUnreachable) as info:
+        await client.list_models()
+    await http.aclose()
+    assert "SECRETKEY" not in info.value.message
+    assert "SECRETKEY" not in repr(info.value) + str(info.value)
+
+
+async def test_limits_reach_the_adapter():
+    http = httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda r: httpx.Response(200, content=b"[" * 20))
+    )
+    client = Json2OdooClient(
+        make_instance(), http, OdooLimits(timeout_seconds=5, max_response_bytes=10)
+    )
+    with pytest.raises(OdooUnreachable, match="too large"):
+        await client.list_models()
+    await http.aclose()
+
+
+async def test_factory_passes_limits():
+    http = httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda r: httpx.Response(200, content=b"[" * 20))
+    )
+    factory = HttpOdooClientFactory(
+        http, UidCache(), OdooLimits(timeout_seconds=5, max_response_bytes=10)
+    )
+    for api_type in (ApiType.JSON_2, ApiType.XMLRPC):
+        client = factory.for_instance(make_instance(api_type=api_type, odoo_login="bot"))
+        with pytest.raises(OdooUnreachable, match="too large"):
+            await client.list_models()
     await http.aclose()

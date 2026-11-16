@@ -10,7 +10,7 @@ from typing import Any
 import httpx
 
 from adapters.odoo.rows import model_infos
-from adapters.odoo.transport import odoo_post
+from adapters.odoo.transport import OdooLimits, odoo_post
 from domain.errors import (
     InstanceMisconfigured,
     OdooAuthFailed,
@@ -102,10 +102,17 @@ def fault_to_error(fault: xmlrpc.client.Fault) -> OdooError:
 
 
 class XmlRpcOdooClient:
-    def __init__(self, instance: Instance, http: httpx.AsyncClient, uids: UidCache):
+    def __init__(
+        self,
+        instance: Instance,
+        http: httpx.AsyncClient,
+        uids: UidCache,
+        limits: OdooLimits,
+    ):
         self._instance = instance
         self._http = http
         self._uids = uids
+        self._limits = limits
 
     async def _rpc(self, service: str, method: str, args: tuple) -> Any:
         try:
@@ -114,7 +121,11 @@ class XmlRpcOdooClient:
             raise OdooCallError(422, "apik_middleware.ValidationError", str(exc)) from exc
         url = f"{self._instance.url.rstrip('/')}/xmlrpc/2/{service}"
         response = await odoo_post(
-            self._http, url, content=body, headers={"Content-Type": "text/xml"}
+            self._http,
+            url,
+            self._limits,
+            content=body,
+            headers={"Content-Type": "text/xml"},
         )
         if response.status_code != 200:
             raise OdooUnreachable(
