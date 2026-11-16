@@ -21,6 +21,7 @@ class CatalogueEntry:
     name: str | None
     source: ModelSource
     is_available: bool
+    is_allowed: bool
 
 
 @dataclass

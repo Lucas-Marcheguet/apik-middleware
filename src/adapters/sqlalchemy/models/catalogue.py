@@ -24,3 +24,5 @@ class CatalogueEntryModel(BaseModel):
     name: Mapped[str | None] = mapped_column()
     source: Mapped[str] = mapped_column()
     is_available: Mapped[bool] = mapped_column(server_default=text("true"))
+    # Allow-list: apps may only use models the instance admin switched on.
+    is_allowed: Mapped[bool] = mapped_column(server_default=text("false"))

@@ -17,6 +17,7 @@ class ModelResponse(BaseModel):
     name: str | None
     source: ModelSource
     is_available: bool
+    is_allowed: bool
 
 
 class SyncResponse(BaseModel):

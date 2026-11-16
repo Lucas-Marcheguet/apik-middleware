@@ -41,6 +41,7 @@ TABLES = [
     "apps",
     "app_users",
     "api_keys",
+    "api_key_permissions",
 ]
 
 

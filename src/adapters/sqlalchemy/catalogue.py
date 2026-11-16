@@ -30,6 +30,7 @@ class SqlCatalogueRepository(SqlBaseRepository):
             name=model.name,
             source=ModelSource(model.source),
             is_available=model.is_available,
+            is_allowed=model.is_allowed,
         )
 
     async def list_entries(self, instance_id: int) -> list[CatalogueEntry]:

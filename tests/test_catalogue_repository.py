@@ -81,7 +81,7 @@ class AllowAll:
 
 
 def synced_entry() -> CatalogueEntry:
-    return CatalogueEntry(1, 1, "res.partner", None, ModelSource.SYNC, True)
+    return CatalogueEntry(1, 1, "res.partner", None, ModelSource.SYNC, True, False)
 
 
 @pytest.mark.parametrize(
