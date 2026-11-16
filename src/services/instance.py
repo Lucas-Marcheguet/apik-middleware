@@ -2,6 +2,7 @@ from domain.access import Role
 from domain.app import App, AppChanges, AppRepository, NewApp
 from domain.errors import AppNotFound, InstanceNotFound
 from domain.instance import Instance, InstanceChanges, InstanceRepository, NewInstance
+from domain.network import OutboundPolicy
 from domain.user import User
 
 from .access import AccessService
@@ -12,9 +13,15 @@ class InstanceService:
     of their apps (app_users); only admins change them. Visibility rules live
     in AccessService: any other instance is reported as not found."""
 
-    def __init__(self, access: AccessService, instances: InstanceRepository):
+    def __init__(
+        self,
+        access: AccessService,
+        instances: InstanceRepository,
+        policy: OutboundPolicy,
+    ):
         self.access = access
         self.instances = instances
+        self.policy = policy
 
     async def list_instances(self, user: User) -> list[tuple[Instance, Role]]:
         return await self.instances.list_visible(user.id)
@@ -23,6 +30,7 @@ class InstanceService:
         return await self.access.instance(user, instance_id)
 
     async def create_instance(self, user: User, data: NewInstance) -> Instance:
+        self.policy.check_url(data.url)
         # The creator becomes the first admin of the new instance.
         return await self.instances.create(data, owner_id=user.id)
 
@@ -30,6 +38,8 @@ class InstanceService:
         self, user: User, instance_id: int, changes: InstanceChanges
     ) -> Instance:
         await self.access.admin_instance(user, instance_id)
+        if changes.url is not None:
+            self.policy.check_url(changes.url)
         updated = await self.instances.update(instance_id, changes)
         if updated is None:  # deleted in the meantime
             raise InstanceNotFound()

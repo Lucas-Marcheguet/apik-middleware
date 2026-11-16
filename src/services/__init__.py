@@ -12,6 +12,7 @@ from domain.api_key import ApiKeyRepository
 from domain.app import App, AppRepository
 from domain.errors import InvalidApiKey, InvalidSession
 from domain.instance import InstanceRepository
+from domain.network import OutboundPolicy
 from domain.security import PasswordHasherRepository
 from domain.user import User, UserRepository, UserSessionRepository
 
@@ -32,6 +33,11 @@ _api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
 def get_settings(request: Request) -> Settings:
     """Settings loaded once at startup (see lifespan in main.py)."""
     return request.app.state.settings
+
+
+def get_outbound_policy(request: Request) -> OutboundPolicy:
+    """Outbound address policy built once at startup (see lifespan in main.py)."""
+    return request.app.state.outbound_policy
 
 
 def get_auth_service(
@@ -84,8 +90,9 @@ def get_member_service(
 def get_instance_service(
     access: AccessService = Depends(get_access_service),
     instances: InstanceRepository = Depends(get_instance_repository),
+    policy: OutboundPolicy = Depends(get_outbound_policy),
 ) -> InstanceService:
-    return InstanceService(access, instances)
+    return InstanceService(access, instances, policy)
 
 
 def get_app_service(

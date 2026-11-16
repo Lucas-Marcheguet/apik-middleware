@@ -32,6 +32,10 @@ class Settings(BaseSettings):
     # IANA timezone (e.g. "Europe/Paris") used to render datetimes in API
     # responses. Storage (timestamptz) and comparisons always stay in UTC.
     timezone: str = "UTC"
+    # Odoo HTTP calls: timeout per request, and operator exceptions to the
+    # private-address block (comma-separated host names and/or CIDR networks).
+    odoo_timeout_seconds: float = 60
+    odoo_allowed_hosts: str = ""
     # Fernet key for EncryptedString columns. Generated into .env by `uv run dev`
     # if missing; must be provided explicitly in production.
     # WARNING: losing or changing it makes already-encrypted data unreadable.

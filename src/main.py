@@ -9,8 +9,10 @@ from sqlalchemy import text
 from uvicorn.logging import DefaultFormatter
 
 from config.settings import Settings
+from adapters.odoo.transport import make_odoo_http_client
 from adapters.sqlalchemy.database import make_engine, make_session_factory
-from domain.errors import Conflict, Forbidden, NotFound, Unauthorized
+from domain.errors import Conflict, Forbidden, NotFound, Unauthorized, Unprocessable
+from domain.network import OutboundPolicy
 from routes.apps.me import router as app_me_router
 from routes.auth import router as auth_router
 from routes.users.apps import router as apps_router
@@ -29,6 +31,8 @@ async def lifespan(app: FastAPI):
         await conn.execute(text("SELECT 1"))
     app.state.settings = settings
     app.state.session_factory = make_session_factory(engine)
+    app.state.outbound_policy = OutboundPolicy.parse(settings.odoo_allowed_hosts)
+    app.state.odoo_http = make_odoo_http_client(settings, app.state.outbound_policy)
 
     # Handle uvicorn colors
     handler = logging.StreamHandler()
@@ -39,6 +43,7 @@ async def lifespan(app: FastAPI):
     _logger.debug("Application state initialized with settings and session factory.")
 
     yield
+    await app.state.odoo_http.aclose()
     await engine.dispose()
 
 
@@ -76,6 +81,19 @@ async def conflict_handler(request: Request, exc: Conflict):
     return JSONResponse(
         status_code=status.HTTP_409_CONFLICT,
         content={"detail": exc.message, "field": exc.field},
+    )
+
+
+@app.exception_handler(Unprocessable)
+async def unprocessable_handler(request: Request, exc: Unprocessable):
+    # Same body shape as validation_handler below.
+    return JSONResponse(
+        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+        content={
+            "detail": "Missing or invalid fields",
+            "missing_fields": [],
+            "invalid_fields": [{"field": exc.field, "message": exc.message}],
+        },
     )
 
 

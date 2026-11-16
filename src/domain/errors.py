@@ -97,3 +97,23 @@ class AlreadyInstanceAdmin(Conflict):
 class AlreadyAppMember(Conflict):
     field = "user"
     message = "User is already a member of this app"
+
+
+class Unprocessable(DomainError):
+    """-> 422, same body shape as request validation errors.
+    `field`: the offending input field, when known."""
+
+    field: str | None = None
+
+
+class InstanceUrlNotAllowed(Unprocessable):
+    field = "url"
+    message = (
+        "Private, loopback, link-local, multicast and unspecified addresses "
+        "are not allowed"
+    )
+
+
+class InstanceUrlInvalid(Unprocessable):
+    field = "url"
+    message = "URL must use http or https and include a host"
