@@ -25,6 +25,7 @@ from domain.user import User, UserRepository, UserSessionRepository
 from .access import AccessService
 from .api_key import ApiKeyService, AppAuthService
 from .auth import AuthService
+from .call_recorder import CallRecorder
 from .catalogue import CatalogueService
 from .gateway import GatewayService
 from .instance import AppService, InstanceService
@@ -47,6 +48,11 @@ def get_settings(request: Request) -> Settings:
 def get_outbound_policy(request: Request) -> OutboundPolicy:
     """Outbound address policy built once at startup (see lifespan in main.py)."""
     return request.app.state.outbound_policy
+
+
+def get_call_recorder(request: Request) -> CallRecorder:
+    """Call recorder built once at startup (see lifespan in main.py)."""
+    return request.app.state.call_recorder
 
 
 def get_auth_service(

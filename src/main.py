@@ -21,6 +21,7 @@ from domain.errors import (
     Unprocessable,
 )
 from domain.network import OutboundPolicy
+from services.call_recorder import CallRecorder
 from routes.apps.json2 import router as json2_router
 from routes.apps.me import router as app_me_router
 from routes.auth import router as auth_router
@@ -41,6 +42,7 @@ async def lifespan(app: FastAPI):
         await conn.execute(text("SELECT 1"))
     app.state.settings = settings
     app.state.session_factory = make_session_factory(engine)
+    app.state.call_recorder = CallRecorder(app.state.session_factory)
     app.state.outbound_policy = OutboundPolicy.parse(settings.odoo_allowed_hosts)
     app.state.odoo_http = make_odoo_http_client(settings, app.state.outbound_policy)
     app.state.odoo_uid_cache = UidCache()

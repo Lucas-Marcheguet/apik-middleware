@@ -5,10 +5,11 @@ the user-facing API."""
 
 import json
 import time
-from dataclasses import dataclass
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Request
+from datetime import UTC, datetime
+
+from fastapi import APIRouter, BackgroundTasks, Depends, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 
@@ -22,8 +23,15 @@ from domain.errors import (
     OdooTimeout,
     OdooUnreachable,
 )
-from services import get_app_auth_service, get_gateway_service
+from domain.call_log import (
+    ERROR_MESSAGE_MAX,
+    CallPayload,
+    CallRecord,
+    truncate_body,
+)
+from services import get_app_auth_service, get_call_recorder, get_gateway_service
 from services.api_key import AppAuthService, AppCaller
+from services.call_recorder import CallRecorder
 from services.gateway import GatewayService
 
 router = APIRouter(prefix="/json/2", tags=["json2"])
@@ -31,26 +39,6 @@ router = APIRouter(prefix="/json/2", tags=["json2"])
 
 class BodyError(Exception):
     """The request body is not a valid JSON-2 body."""
-
-
-@dataclass
-class CallRecord:
-    """What the Lot 5 hook knows about one call, whatever its outcome."""
-
-    started_at: float
-    caller: AppCaller | None = None
-    status: int = 500
-    model: str = ""
-    method: str = ""
-    ids: list[int] | None = None
-    params: dict[str, Any] | None = None
-    raw_request: bytes = b""
-    response_body: bytes = b""
-
-
-def _record_call(record: CallRecord) -> None:
-    """Lot 5 hook: called once per request, for every outcome (unexpected
-    exceptions included, with status 500). A no-op for now."""
 
 
 def _error(
@@ -115,37 +103,110 @@ def _error_response(exc: Exception) -> JSONResponse | None:
     return None
 
 
+def _build_record(
+    caller: AppCaller,
+    created_at: datetime,
+    started: float,
+    model: str,
+    method: str,
+    status: int,
+    ids: list[int] | None,
+    params: dict[str, Any] | None,
+    raw_request: bytes,
+    response_body: bytes,
+    error: tuple[str, str | None] | None,
+) -> CallRecord:
+    return CallRecord(
+        created_at=created_at,
+        instance_id=caller.app.instance_id,
+        app_id=caller.app.id,
+        api_key_id=caller.key.id,
+        app_name=caller.app.name,
+        key_prefix=caller.key.prefix,
+        model=model,
+        method=method,
+        status=status,
+        duration_ms=round((time.monotonic() - started) * 1000),
+        ids_count=None if ids is None else len(ids),
+        param_names=None if params is None else sorted(params),
+        request_bytes=len(raw_request),
+        response_bytes=len(response_body),
+        error_name=error[0] if error else None,
+        error_message=error[1] if error else None,
+    )
+
+
+def _error_of(status: int, response_body: bytes) -> tuple[str, str | None] | None:
+    """The JSON-2 error `name` and capped `message` of a non-2xx response."""
+    if status < 400:
+        return None
+    error = json.loads(response_body)
+    return error["name"], str(error["message"])[:ERROR_MESSAGE_MAX]
+
+
 @router.post("/{model}/{method}")
 async def call_odoo(
     model: str,
     method: str,
     request: Request,
+    background: BackgroundTasks,
     auth: Annotated[AppAuthService, Depends(get_app_auth_service)],
     gateway: Annotated[GatewayService, Depends(get_gateway_service)],
+    recorder: Annotated[CallRecorder, Depends(get_call_recorder)],
 ):
     """Relay a call to the app's Odoo instance, in the Odoo JSON-2 shape."""
-    record = CallRecord(started_at=time.monotonic(), model=model, method=method)
+    created_at = datetime.now(UTC)
+    started = time.monotonic()
+    caller: AppCaller | None = None
+    raw_request = b""
+    ids: list[int] | None = None
+    params: dict[str, Any] | None = None
+    status = 500
+    response_body = b""
+    unexpected = False
     try:
-        record.raw_request = await request.body()
+        raw_request = await request.body()
         try:
             raw_key = request.headers.get("X-API-Key")
             if not raw_key:
                 raise InvalidApiKey("Missing API key")
             # `resolve`, not `authenticate`: the gateway trusts this caller, and
             # the call log needs it even when the app is disabled.
-            record.caller = await auth.resolve(raw_key)
-            ids, context, params = _parse_body(record.raw_request)
-            record.ids, record.params = ids, params
-            result = await gateway.call(
-                record.caller, model, method, ids, params, context
-            )
+            caller = await auth.resolve(raw_key)
+            ids, context, params = _parse_body(raw_request)
+            result = await gateway.call(caller, model, method, ids, params, context)
             response = JSONResponse(jsonable_encoder(result))
         except Exception as exc:
             response = _error_response(exc)
             if response is None:
+                unexpected = True
                 raise
-        record.status = response.status_code
-        record.response_body = bytes(response.body)
+        status = response.status_code
+        response_body = bytes(response.body)
         return response
     finally:
-        _record_call(record)
+        # The one place that decides what is recorded: every call whose key was
+        # valid, whatever its outcome. A missing or invalid key has no caller.
+        if caller is not None:
+            error = (
+                ("apik_middleware.InternalError", None)
+                if unexpected
+                else _error_of(status, response_body)
+            )
+            record = _build_record(
+                caller, created_at, started, model, method, status, ids, params,
+                raw_request, response_body, error,
+            )
+            debug_until = caller.app.debug_until
+            payload = None
+            if debug_until is not None and created_at < debug_until:
+                request_text, request_cut = truncate_body(raw_request)
+                response_text, response_cut = truncate_body(response_body)
+                payload = CallPayload(
+                    request_text, response_text, request_cut, response_cut
+                )
+            if unexpected:
+                # BackgroundTasks do not run when the handler raises.
+                await recorder.record(record, payload)
+            else:
+                background.add_task(recorder.record, record, payload)
