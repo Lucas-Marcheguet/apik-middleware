@@ -43,7 +43,9 @@ class CatalogueRepository(Protocol):
     ) -> CatalogueEntry:
         """Raises CatalogueModelExists when the model is already listed."""
 
-    async def delete(self, instance_id: int, entry_id: int) -> bool: ...
+    async def delete_manual(self, instance_id: int, entry_id: int) -> bool:
+        """Delete the entry only if it is (still) manual, atomically. False when
+        no manual entry has this id: absent, or synced."""
 
     async def apply_sync(
         self, instance_id: int, models: list[OdooModelInfo], synced_at: datetime

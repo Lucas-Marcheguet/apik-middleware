@@ -74,11 +74,14 @@ class SqlCatalogueRepository(SqlBaseRepository):
             raise
         return self._to_domain(entry)
 
-    async def delete(self, instance_id: int, entry_id: int) -> bool:
+    async def delete_manual(self, instance_id: int, entry_id: int) -> bool:
+        # The source is checked by the DELETE itself: a concurrent sync that
+        # turns the entry into a synced one cannot have it deleted.
         result = await self.db_session.execute(
             delete(CatalogueEntryModel).where(
                 CatalogueEntryModel.instance_id == instance_id,
                 CatalogueEntryModel.id == entry_id,
+                CatalogueEntryModel.source == ModelSource.MANUAL.value,
             )
         )
         await self.db_session.commit()

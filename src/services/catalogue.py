@@ -1,6 +1,6 @@
 from datetime import UTC, datetime
 
-from domain.catalogue import CatalogueEntry, CatalogueRepository, ModelSource, SyncResult
+from domain.catalogue import CatalogueEntry, CatalogueRepository, SyncResult
 from domain.errors import CatalogueModelNotFound, OdooCallError, OdooError, SyncedModelNotDeletable
 from domain.instance import Instance
 from domain.odoo import OdooClientFactory
@@ -55,10 +55,10 @@ class CatalogueService:
 
     async def delete_model(self, user: User, instance_id: int, entry_id: int) -> None:
         await self.access.admin_instance(user, instance_id)
-        entry = await self.catalogue.get(instance_id, entry_id)
-        if entry is None:
+        # One conditional DELETE (manual entries only), no check-then-delete
+        # gap; the entry is only read to say why nothing was deleted.
+        if await self.catalogue.delete_manual(instance_id, entry_id):
+            return
+        if await self.catalogue.get(instance_id, entry_id) is None:
             raise CatalogueModelNotFound()
-        if entry.source == ModelSource.SYNC:
-            raise SyncedModelNotDeletable()
-        if not await self.catalogue.delete(instance_id, entry_id):
-            raise CatalogueModelNotFound()  # deleted in the meantime
+        raise SyncedModelNotDeletable()
