@@ -11,7 +11,14 @@ from uvicorn.logging import DefaultFormatter
 from config.settings import Settings
 from adapters.odoo.transport import make_odoo_http_client
 from adapters.sqlalchemy.database import make_engine, make_session_factory
-from domain.errors import Conflict, Forbidden, NotFound, Unauthorized, Unprocessable
+from domain.errors import (
+    Conflict,
+    Forbidden,
+    NotFound,
+    OdooError,
+    Unauthorized,
+    Unprocessable,
+)
 from domain.network import OutboundPolicy
 from routes.apps.me import router as app_me_router
 from routes.auth import router as auth_router
@@ -94,6 +101,13 @@ async def unprocessable_handler(request: Request, exc: Unprocessable):
             "missing_fields": [],
             "invalid_fields": [{"field": exc.field, "message": exc.message}],
         },
+    )
+
+
+@app.exception_handler(OdooError)
+async def odoo_error_handler(request: Request, exc: OdooError):
+    return JSONResponse(
+        status_code=exc.gateway_status, content={"detail": exc.message}
     )
 
 

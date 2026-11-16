@@ -14,6 +14,7 @@ import httpcore
 import httpx
 
 from config.settings import Settings
+from domain.errors import OdooTimeout, OdooUnreachable
 from domain.network import OutboundPolicy
 
 Resolver = Callable[[str, int], Awaitable[list[str]]]  # host, port -> IP strings
@@ -102,3 +103,19 @@ def make_odoo_http_client(settings: Settings, policy: OutboundPolicy) -> httpx.A
         follow_redirects=False,
         trust_env=False,
     )
+
+
+async def odoo_post(http: httpx.AsyncClient, url: str, **kwargs) -> httpx.Response:
+    """POST to Odoo, turning transport failures and redirects into OdooErrors."""
+    try:
+        response = await http.post(url, **kwargs)
+    except httpx.TimeoutException as exc:
+        raise OdooTimeout() from exc
+    except httpx.TransportError as exc:
+        raise OdooUnreachable(f"Cannot reach Odoo: {exc}") from exc
+    if response.is_redirect or 300 <= response.status_code < 400:
+        raise OdooUnreachable(
+            f"Odoo answered with a redirect (HTTP {response.status_code}): "
+            "check the instance URL"
+        )
+    return response

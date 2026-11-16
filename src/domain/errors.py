@@ -117,3 +117,46 @@ class InstanceUrlNotAllowed(Unprocessable):
 class InstanceUrlInvalid(Unprocessable):
     field = "url"
     message = "URL must use http or https and include a host"
+
+
+class OdooError(DomainError):
+    """-> `gateway_status` (502 by default): the Odoo instance failed or refused."""
+
+    gateway_status = 502
+    message = "Odoo error"
+
+
+class OdooUnreachable(OdooError):
+    message = "Odoo instance unreachable"
+
+
+class OdooTimeout(OdooError):
+    gateway_status = 504
+    message = "Odoo instance did not answer in time"
+
+
+class OdooAuthFailed(OdooError):
+    message = "Odoo rejected the instance credentials"
+
+
+class InstanceMisconfigured(OdooError):
+    message = "The instance has no Odoo login: an admin must set it (required for XML-RPC)"
+
+
+class OdooCallError(OdooError):
+    """An error answered by Odoo itself. `status` is Odoo's status, relayed as-is
+    by Lot 4; on bearer-session routes the response is still `gateway_status`."""
+
+    def __init__(
+        self,
+        status: int,
+        name: str,
+        message: str,
+        arguments: list | None = None,
+        context: dict | None = None,
+    ):
+        self.status = status
+        self.name = name
+        self.arguments = arguments
+        self.context = context
+        super().__init__(message)
