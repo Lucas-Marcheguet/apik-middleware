@@ -5,7 +5,7 @@ import httpx
 import pytest
 
 from adapters.odoo.transport import OdooLimits
-from adapters.odoo.xmlrpc import UidCache, XmlRpcOdooClient, fault_to_error
+from adapters.odoo.xmlrpc import UidCache, XmlRpcOdooClient, fault_to_error, split_args
 from domain.errors import (
     InstanceMisconfigured,
     OdooAuthFailed,
@@ -96,12 +96,12 @@ async def test_call_arguments():
     )
     assert result == [{"id": 1}]
     assert odoo.calls[-1][2] == (
-        "db", 7, "key", "res.partner", "read", [[1, 2]],
-        {"fields": ["name"], "context": {"lang": "fr_FR"}},
+        "db", 7, "key", "res.partner", "read", [[1, 2], ["name"]],
+        {"context": {"lang": "fr_FR"}},
     )
     await client.call("res.partner", "read", None, {"fields": ["name"]}, None)
     assert odoo.calls[-1][2] == (
-        "db", 7, "key", "res.partner", "read", [], {"fields": ["name"]}
+        "db", 7, "key", "res.partner", "read", [["name"]], {}
     )
 
 
@@ -245,3 +245,56 @@ async def test_cache_keys_hold_no_secret():
         assert "other" not in repr(key)
     assert len(uids._uids) == 1
     assert len(uids._locks) == 1
+
+
+def test_fault_message_keeps_every_line():
+    error = fault_to_error(
+        Fault(2, "Record does not exist or has been deleted.\n(Record: res.partner(9,), User: 2)")
+    )
+    assert error.status == 422
+    assert error.message == (
+        "Record does not exist or has been deleted. (Record: res.partner(9,), User: 2)"
+    )
+
+
+def test_fault_message_access_error_multiline():
+    error = fault_to_error(
+        Fault(
+            4,
+            "You are not allowed to modify 'Companies' (res.company) records.\n\n"
+            "Contact your administrator to request access if necessary.",
+        )
+    )
+    assert error.status == 403
+    assert error.message.startswith("You are not allowed to modify")
+
+
+def test_fault_message_truncated():
+    assert len(fault_to_error(Fault(2, "x" * 5000)).message) == 1000
+
+
+@pytest.mark.parametrize(
+    "method, ids, params, expected",
+    [
+        ("write", [7], {"vals": {"name": "x"}, "context": None}, ([[7], {"name": "x"}], {"context": None})),
+        ("create", None, {"vals_list": [{"name": "x"}]}, ([[{"name": "x"}]], {})),
+        (
+            "search_read",
+            None,
+            {"domain": [], "fields": ["name"], "limit": 5},
+            ([[]], {"fields": ["name"], "limit": 5}),
+        ),
+        ("name_search", None, {"domain": [], "limit": 5}, ([], {"domain": [], "limit": 5})),
+        ("action_confirm", [3], {"x": 1}, ([[3]], {"x": 1})),
+    ],
+)
+def test_split_args(method, ids, params, expected):
+    assert split_args(method, ids, params) == expected
+
+
+async def test_call_sends_positional_vals():
+    odoo = FakeOdoo(execute_kw=lambda p: True)
+    await client_for(odoo).call(
+        "res.company", "write", [1], {"vals": {"name": "x"}}, {"lang": "fr_FR"}
+    )
+    assert odoo.calls[-1][2][5:] == ([[1], {"name": "x"}], {"context": {"lang": "fr_FR"}})

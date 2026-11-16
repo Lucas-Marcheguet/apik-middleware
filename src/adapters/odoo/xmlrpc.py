@@ -4,7 +4,8 @@ import asyncio
 import hashlib
 import re
 import xmlrpc.client
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
+from types import MappingProxyType
 from typing import Any
 
 import httpx
@@ -34,6 +35,17 @@ _STATUS_BY_CLASS = {
     "UserError": 422,
     "ValidationError": 422,
 }
+
+_MAX_MESSAGE = 1000
+
+# Spec §5.2 amendment: on Odoo <= 18 parameter names vary per model, so the main
+# parameters of the mapped methods are sent positionally.
+POSITIONAL_PARAMS: Mapping[str, tuple[str, ...]] = MappingProxyType({
+    "create": ("vals_list",), "write": ("vals",), "read": ("fields",),
+    "search": ("domain",), "search_read": ("domain",), "search_count": ("domain",),
+    "read_group": ("domain",), "name_search": ("name", "domain"),
+    "fields_get": (), "unlink": (),
+})
 
 _Key = tuple[int, str]  # (instance id, sha256 of url, db, login and api key)
 
@@ -83,6 +95,19 @@ class UidCache:
         self._uids.pop(self._key(instance), None)
 
 
+def split_args(
+    method: str, ids: list[int] | None, params: dict[str, Any]
+) -> tuple[list, dict[str, Any]]:
+    """Split params into positional args and kwargs for execute_kw."""
+    args: list = [ids] if ids is not None else []
+    remaining = dict(params)
+    for name in POSITIONAL_PARAMS.get(method, ()):
+        if name not in remaining:
+            break
+        args.append(remaining.pop(name))
+    return args, remaining
+
+
 def fault_to_error(fault: xmlrpc.client.Fault) -> OdooError:
     """Map an XML-RPC fault to an OdooError (spec §8). The traceback is never relayed."""
     text = str(fault.faultString)
@@ -90,7 +115,8 @@ def fault_to_error(fault: xmlrpc.client.Fault) -> OdooError:
     last_line = lines[-1] if lines else ""
     code = fault.faultCode
     if code in _FAULT_CODE_CLASSES:
-        name, message = _FAULT_CODE_CLASSES[code], last_line
+        name = _FAULT_CODE_CLASSES[code]
+        message = " ".join(lines)[:_MAX_MESSAGE]
     elif matches := _CLASS_LINE.findall(text):
         name, message = matches[-1]
     else:
@@ -183,8 +209,7 @@ class XmlRpcOdooClient:
         params: dict[str, Any],
         context: dict[str, Any] | None,
     ) -> Any:
-        kwargs = dict(params)
+        args, kwargs = split_args(method, ids, params)
         if context is not None:
             kwargs["context"] = context
-        args = [ids] if ids is not None else []
         return await self._execute_kw(model, method, args, kwargs)
