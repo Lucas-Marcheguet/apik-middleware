@@ -7,16 +7,24 @@ from domain.instance import ApiType
 from schemas.common import PartialUpdate, RequestModel
 
 URL_PATTERN = r"^https?://\S+$"
+# Sent in HTTP headers (JSON-2): an h11 refusal would quote the whole value,
+# and a stray space or control character never authenticates anyway.
+API_KEY_PATTERN = r"^[\x21-\x7e]+$"  # printable ASCII, no space
+# No control character (C0, DEL, C1), no leading or trailing whitespace.
+_CTRL = r"\x00-\x1f\x7f-\x9f"
+TRIMMED_TEXT_PATTERN = rf"^[^\s{_CTRL}](?:[^{_CTRL}]*[^\s{_CTRL}])?$"
 LOGIN_REQUIRED = "odoo_login is required when api_type is xmlrpc"
 
 
 class InstanceCreate(RequestModel):
     name: str = Field(min_length=1)
-    odoo_db: str = Field(min_length=1)
+    odoo_db: str = Field(min_length=1, pattern=TRIMMED_TEXT_PATTERN)
     url: str = Field(pattern=URL_PATTERN)
     api_type: ApiType
-    api_key: str = Field(min_length=1)
-    odoo_login: str | None = Field(default=None, min_length=1)
+    api_key: str = Field(min_length=1, pattern=API_KEY_PATTERN)
+    odoo_login: str | None = Field(
+        default=None, min_length=1, pattern=TRIMMED_TEXT_PATTERN
+    )
 
     @model_validator(mode="after")
     def login_required_for_xmlrpc(self) -> "InstanceCreate":
@@ -27,11 +35,13 @@ class InstanceCreate(RequestModel):
 
 class InstanceUpdate(PartialUpdate):
     name: str | None = Field(default=None, min_length=1)
-    odoo_db: str | None = Field(default=None, min_length=1)
+    odoo_db: str | None = Field(default=None, min_length=1, pattern=TRIMMED_TEXT_PATTERN)
     url: str | None = Field(default=None, pattern=URL_PATTERN)
     api_type: ApiType | None = None
-    api_key: str | None = Field(default=None, min_length=1)
-    odoo_login: str | None = Field(default=None, min_length=1)
+    api_key: str | None = Field(default=None, min_length=1, pattern=API_KEY_PATTERN)
+    odoo_login: str | None = Field(
+        default=None, min_length=1, pattern=TRIMMED_TEXT_PATTERN
+    )
 
     @model_validator(mode="after")
     def login_required_for_xmlrpc(self) -> "InstanceUpdate":

@@ -35,7 +35,18 @@ def test_check_url_refuses(url):
         OutboundPolicy().check_url(url)
 
 
-@pytest.mark.parametrize("url", ["ftp://odoo.example.com", "https://", "https:///path"])
+@pytest.mark.parametrize(
+    "url",
+    [
+        "ftp://odoo.example.com",
+        "https://",
+        "https:///path",
+        "https://odoo.example.com:8o69",  # urlsplit(...).port raises
+        "https://odoo.example.com:99999",
+        "https://odoo\x00.example.com/",  # httpx.URL refuses it
+        "https://xn--a.com/",  # invalid IDNA
+    ],
+)
 def test_check_url_invalid(url):
     with pytest.raises(InstanceUrlInvalid):
         OutboundPolicy().check_url(url)

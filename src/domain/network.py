@@ -9,6 +9,8 @@ from ipaddress import (
 )
 from urllib.parse import urlsplit
 
+import httpx
+
 from domain.errors import InstanceUrlInvalid, InstanceUrlNotAllowed
 
 IPAddress = IPv4Address | IPv6Address
@@ -90,12 +92,18 @@ class OutboundPolicy:
         )
 
     def check_url(self, url: str) -> None:
-        """Save-time check. DNS names are re-checked at connect time."""
+        """Save-time check. DNS names are re-checked at connect time.
+
+        The URL must also be one the Odoo HTTP client (httpx) can send: an
+        unsendable URL saved here would only fail later, at every call.
+        """
         try:
             parts = urlsplit(url)
             host = parts.hostname
-        except ValueError as exc:
-            raise InstanceUrlInvalid() from exc
+            parts.port  # raises ValueError on a non-numeric or out-of-range port
+            httpx.URL(url).host  # .host decodes IDNA: raises on an invalid label
+        except (ValueError, httpx.InvalidURL):  # IDNAError is a UnicodeError
+            raise InstanceUrlInvalid() from None
         if parts.scheme not in ("http", "https") or not host:
             raise InstanceUrlInvalid()
         lowered = host.lower()
