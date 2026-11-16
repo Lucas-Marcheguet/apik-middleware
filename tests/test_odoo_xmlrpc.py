@@ -76,6 +76,13 @@ async def test_list_models_non_string_name():
     assert await client_for(odoo).list_models() == [OdooModelInfo("x.y", "")]
 
 
+@pytest.mark.parametrize("answer", [{}, True, [1], [{"name": "x"}]])
+async def test_list_models_malformed_answer(answer):
+    odoo = FakeOdoo(execute_kw=lambda p: answer)
+    with pytest.raises(OdooUnreachable):
+        await client_for(odoo).list_models()
+
+
 async def test_call_arguments():
     odoo = FakeOdoo(execute_kw=lambda p: [{"id": 1}])
     client = client_for(odoo)

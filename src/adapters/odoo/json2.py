@@ -4,6 +4,7 @@ from typing import Any
 
 import httpx
 
+from adapters.odoo.rows import model_infos
 from adapters.odoo.transport import odoo_post
 from domain.errors import OdooAuthFailed, OdooCallError, OdooUnreachable
 from domain.instance import Instance
@@ -63,13 +64,7 @@ class Json2OdooClient:
         rows = await self._post(
             "ir.model", "search_read", {"domain": [], "fields": ["model", "name"]}
         )
-        return [
-            OdooModelInfo(
-                model=row["model"],
-                name=row["name"] if isinstance(row["name"], str) else "",
-            )
-            for row in rows
-        ]
+        return model_infos(rows)
 
     async def call(
         self,

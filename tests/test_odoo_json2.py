@@ -138,3 +138,11 @@ async def test_factory_picks_adapter():
     await http.aclose()
     assert isinstance(xmlrpc, XmlRpcOdooClient)
     assert isinstance(json2, Json2OdooClient)
+
+
+@pytest.mark.parametrize("body", [{}, True, [1], [{"name": "x"}]])
+async def test_list_models_malformed_answer(body):
+    client, http = make_client(lambda request: httpx.Response(200, json=body))
+    with pytest.raises(OdooUnreachable):
+        await client.list_models()
+    await http.aclose()

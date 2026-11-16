@@ -9,6 +9,7 @@ from typing import Any
 
 import httpx
 
+from adapters.odoo.rows import model_infos
 from adapters.odoo.transport import odoo_post
 from domain.errors import (
     InstanceMisconfigured,
@@ -161,13 +162,7 @@ class XmlRpcOdooClient:
         rows = await self._execute_kw(
             "ir.model", "search_read", [[]], {"fields": ["model", "name"]}
         )
-        return [
-            OdooModelInfo(
-                model=row["model"],
-                name=row["name"] if isinstance(row["name"], str) else "",
-            )
-            for row in rows
-        ]
+        return model_infos(rows)
 
     async def call(
         self,
