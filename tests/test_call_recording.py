@@ -1,6 +1,7 @@
 """Call recording: every /json/2 call with a valid key lands in call_logs, and
 bodies in call_log_payloads only during the app's debug window."""
 
+import asyncio
 import json
 import logging
 from datetime import datetime, timedelta, timezone
@@ -10,6 +11,8 @@ import pytest
 from sqlalchemy import text
 
 import main
+from domain.call_log import PAYLOAD_MAX_BYTES, truncate_body
+from routes.apps import json2
 from adapters.sqlalchemy.call_log import SqlCallLogRepository
 from domain.errors import OdooCallError
 from domain.odoo import OdooModelInfo
@@ -254,3 +257,71 @@ async def test_log_failure_does_not_change_response(
     assert "RuntimeError" in warnings[0].getMessage()
     assert "TopSecretName" not in caplog.text
     assert await _rows() == []
+
+
+async def test_cancellation_propagates_unchanged():
+    """Called directly: the HTTP stack would turn a cancellation into its own
+    error, and the point is what the route itself raises."""
+    from types import SimpleNamespace
+
+    from fastapi import BackgroundTasks
+
+    class Request:
+        headers = {"X-API-Key": "k"}
+
+        async def body(self):
+            return b"{}"
+
+    class Auth:
+        async def resolve(self, raw_key):
+            return SimpleNamespace()
+
+    class Gateway:
+        async def call(self, *args):
+            raise asyncio.CancelledError
+
+    class Recorder:
+        recorded = False
+
+        async def record(self, record, payload):
+            self.recorded = True
+
+    recorder, background = Recorder(), BackgroundTasks()
+    with pytest.raises(asyncio.CancelledError):
+        await json2.call_odoo(
+            "res.partner", "read", Request(), background, Auth(), Gateway(), recorder
+        )
+    assert not recorder.recorded and not background.tasks
+
+
+async def test_record_preparation_failure_does_not_change_response(
+    client, world, fake_odoo, monkeypatch, caplog
+):
+    fake_odoo.call_result = [{"name": "TopSecretName"}]
+
+    def boom(*args, **kwargs):
+        raise ValueError("TopSecretName")
+
+    monkeypatch.setattr(json2, "_build_record", boom)
+    with caplog.at_level(logging.WARNING):
+        r = await client.post("/json/2/res.partner/read", json={}, headers=world.key)
+    assert r.status_code == 200
+    assert r.json() == [{"name": "TopSecretName"}]
+    assert "ValueError" in caplog.text
+    assert "TopSecretName" not in caplog.text
+    assert await _rows() == []
+
+
+@pytest.mark.parametrize(
+    "raw,flag",
+    [
+        (b"a" * (PAYLOAD_MAX_BYTES - 1) + "é".encode(), True),
+        (b"\xff" * PAYLOAD_MAX_BYTES, True),
+        (b"a" * (PAYLOAD_MAX_BYTES + 5), True),
+        (b"hello", False),
+    ],
+)
+def test_truncate_body_caps_encoded_size(raw, flag):
+    text, truncated = truncate_body(raw)
+    assert len(text.encode()) <= PAYLOAD_MAX_BYTES
+    assert truncated is flag

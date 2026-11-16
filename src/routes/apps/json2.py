@@ -4,6 +4,7 @@ authorized calls to Odoo. Every error here is in the Odoo JSON-2 shape
 the user-facing API."""
 
 import json
+import logging
 import time
 from typing import Annotated, Any
 
@@ -34,6 +35,7 @@ from services.api_key import AppAuthService, AppCaller
 from services.call_recorder import CallRecorder
 from services.gateway import GatewayService
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/json/2", tags=["json2"])
 
 
@@ -138,7 +140,7 @@ def _build_record(
 
 def _error_of(status: int, response_body: bytes) -> tuple[str, str | None] | None:
     """The JSON-2 error `name` and capped `message` of a non-2xx response."""
-    if status < 400:
+    if 200 <= status < 300:
         return None
     error = json.loads(response_body)
     return error["name"], str(error["message"])[:ERROR_MESSAGE_MAX]
@@ -163,6 +165,7 @@ async def call_odoo(
     params: dict[str, Any] | None = None
     status = 500
     response_body = b""
+    responded = False
     unexpected = False
     try:
         raw_request = await request.body()
@@ -183,30 +186,38 @@ async def call_odoo(
                 raise
         status = response.status_code
         response_body = bytes(response.body)
+        responded = True
         return response
     finally:
         # The one place that decides what is recorded: every call whose key was
         # valid, whatever its outcome. A missing or invalid key has no caller.
-        if caller is not None:
-            error = (
-                ("apik_middleware.InternalError", None)
-                if unexpected
-                else _error_of(status, response_body)
-            )
-            record = _build_record(
-                caller, created_at, started, model, method, status, ids, params,
-                raw_request, response_body, error,
-            )
-            debug_until = caller.app.debug_until
-            payload = None
-            if debug_until is not None and created_at < debug_until:
-                request_text, request_cut = truncate_body(raw_request)
-                response_text, response_cut = truncate_body(response_body)
-                payload = CallPayload(
-                    request_text, response_text, request_cut, response_cut
+        # Neither responded nor unexpected means a BaseException (cancellation):
+        # it propagates unchanged and is not recorded.
+        if caller is not None and (responded or unexpected):
+            try:
+                error = (
+                    ("apik_middleware.InternalError", None)
+                    if unexpected
+                    else _error_of(status, response_body)
                 )
-            if unexpected:
-                # BackgroundTasks do not run when the handler raises.
-                await recorder.record(record, payload)
+                record = _build_record(
+                    caller, created_at, started, model, method, status, ids, params,
+                    raw_request, response_body, error,
+                )
+                debug_until = caller.app.debug_until
+                payload = None
+                if debug_until is not None and created_at < debug_until:
+                    request_text, request_cut = truncate_body(raw_request)
+                    response_text, response_cut = truncate_body(response_body)
+                    payload = CallPayload(
+                        request_text, response_text, request_cut, response_cut
+                    )
+            except Exception as exc:
+                # Recording must never change the response; the class only.
+                logger.warning("call log preparation failed: %s", type(exc).__name__)
             else:
-                background.add_task(recorder.record, record, payload)
+                if unexpected:
+                    # BackgroundTasks do not run when the handler raises.
+                    await recorder.record(record, payload)
+                else:
+                    background.add_task(recorder.record, record, payload)

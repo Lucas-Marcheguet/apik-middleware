@@ -11,6 +11,7 @@ from uvicorn.logging import DefaultFormatter
 from config.settings import Settings
 from adapters.odoo.transport import OdooLimits, make_odoo_http_client
 from adapters.odoo.xmlrpc import UidCache
+from adapters.sqlalchemy.call_log import SqlCallLogRepository
 from adapters.sqlalchemy.database import make_engine, make_session_factory
 from domain.errors import (
     Conflict,
@@ -42,7 +43,9 @@ async def lifespan(app: FastAPI):
         await conn.execute(text("SELECT 1"))
     app.state.settings = settings
     app.state.session_factory = make_session_factory(engine)
-    app.state.call_recorder = CallRecorder(app.state.session_factory)
+    app.state.call_recorder = CallRecorder(
+        app.state.session_factory, SqlCallLogRepository
+    )
     app.state.outbound_policy = OutboundPolicy.parse(settings.odoo_allowed_hosts)
     app.state.odoo_http = make_odoo_http_client(settings, app.state.outbound_policy)
     app.state.odoo_uid_cache = UidCache()

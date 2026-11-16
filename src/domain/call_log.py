@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Protocol
 
 ERROR_MESSAGE_MAX = 500
 PAYLOAD_MAX_BYTES = 1024 * 1024
@@ -38,9 +39,23 @@ class CallPayload:
 
 
 def truncate_body(raw: bytes) -> tuple[str, bool]:
-    """Decode a body as UTF-8 (invalid bytes replaced), cut at PAYLOAD_MAX_BYTES.
+    """Decode a body as UTF-8 (invalid bytes replaced), capped so that the
+    stored text encodes to at most PAYLOAD_MAX_BYTES.
 
-    Returns the text and whether the body was cut.
+    Returns the text and whether anything was dropped.
     """
     truncated = len(raw) > PAYLOAD_MAX_BYTES
-    return raw[:PAYLOAD_MAX_BYTES].decode("utf-8", errors="replace"), truncated
+    text = raw[:PAYLOAD_MAX_BYTES].decode("utf-8", errors="replace")
+    # Each invalid byte becomes U+FFFD (3 bytes): re-cap after decoding.
+    encoded = text.encode("utf-8")
+    if len(encoded) > PAYLOAD_MAX_BYTES:
+        text = encoded[:PAYLOAD_MAX_BYTES].decode("utf-8", errors="ignore")
+        truncated = True
+    return text, truncated
+
+
+class CallLogRepository(Protocol):
+    async def add(self, record: CallRecord, payload: CallPayload | None) -> int:
+        """Insert the entry and, when there is a payload, its row, in one
+        transaction. Returns the entry id."""
+        ...
