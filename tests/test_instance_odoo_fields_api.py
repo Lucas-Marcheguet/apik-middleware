@@ -86,3 +86,11 @@ async def test_sync_status_fields_present(make_user, make_instance):
     inst = await make_instance(alice)
     assert "models_synced_at" in inst
     assert "models_sync_error" in inst
+
+
+def test_openapi_instance_response_lists_fields():
+    from main import app
+
+    schema = app.openapi()["components"]["schemas"]["InstanceResponse"]
+    for name in ("id", "role", "odoo_login", "models_synced_at", "models_sync_error"):
+        assert name in schema["properties"]

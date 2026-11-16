@@ -1,5 +1,4 @@
 from datetime import datetime
-from typing import Any
 
 from pydantic import BaseModel, Field, model_serializer, model_validator
 
@@ -56,7 +55,7 @@ class InstanceResponse(BaseModel):
     models_sync_error: str | None
 
     @model_serializer(mode="wrap")
-    def hide_login_from_members(self, handler) -> dict[str, Any]:
+    def hide_login_from_members(self, handler):
         data = handler(self)
         if self.role != Role.ADMIN:
             data.pop("odoo_login", None)
