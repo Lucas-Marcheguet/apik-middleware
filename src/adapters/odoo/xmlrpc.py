@@ -34,7 +34,7 @@ _STATUS_BY_CLASS = {
     "ValidationError": 422,
 }
 
-_Key = tuple[int, str, str, str]
+_Key = tuple[int, str]  # (instance id, sha256 of url, db, login and api key)
 
 
 class UidCache:
@@ -46,12 +46,16 @@ class UidCache:
 
     @staticmethod
     def _key(instance: Instance) -> _Key:
-        return (
-            instance.id,
-            hashlib.sha256(instance.url.encode()).hexdigest(),
-            instance.odoo_db,
-            f"{instance.odoo_login}\0{instance.api_key}",
+        # Only a hash of the credentials is kept: no plaintext secret in the cache.
+        material = "\0".join(
+            (
+                instance.url,
+                instance.odoo_db,
+                instance.odoo_login or "",
+                instance.api_key,
+            )
         )
+        return (instance.id, hashlib.sha256(material.encode()).hexdigest())
 
     async def get(
         self, instance: Instance, authenticate: Callable[[], Awaitable[int]]
@@ -68,6 +72,9 @@ class UidCache:
             uid = await authenticate()
             for other in [k for k in self._uids if k[0] == key[0] and k != key]:
                 del self._uids[other]
+            for other in [k for k in self._locks if k[0] == key[0] and k != key]:
+                if not self._locks[other].locked():
+                    del self._locks[other]
             self._uids[key] = uid
             return uid
 

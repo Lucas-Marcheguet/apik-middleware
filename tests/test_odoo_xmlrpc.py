@@ -216,3 +216,16 @@ def test_fault_to_error(fault, status, name, message):
 
 def test_fault_access_denied():
     assert isinstance(fault_to_error(Fault(3, "Access Denied")), OdooAuthFailed)
+
+
+async def test_cache_keys_hold_no_secret():
+    odoo = FakeOdoo(execute_kw=lambda p: [])
+    uids = UidCache()
+    await client_for(odoo, make_instance(), uids).list_models()
+    await client_for(odoo, make_instance(api_key="other"), uids).list_models()
+    for key in [*uids._uids, *uids._locks]:
+        assert "key" not in repr(key)
+        assert "bot" not in repr(key)
+        assert "other" not in repr(key)
+    assert len(uids._uids) == 1
+    assert len(uids._locks) == 1
