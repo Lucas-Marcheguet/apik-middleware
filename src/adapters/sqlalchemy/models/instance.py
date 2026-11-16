@@ -1,6 +1,8 @@
 from typing import TYPE_CHECKING
 
-from sqlalchemy import CheckConstraint, Column, ForeignKey, Table
+from datetime import datetime
+
+from sqlalchemy import CheckConstraint, Column, DateTime, ForeignKey, Table
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from domain.instance import ApiType
@@ -46,6 +48,9 @@ class InstanceModel(BaseModel):
     url: Mapped[str] = mapped_column()
     api_key: Mapped[str] = mapped_column(EncryptedString(512))
     api_type: Mapped[str] = mapped_column()
+    odoo_login: Mapped[str | None] = mapped_column()
+    models_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    models_sync_error: Mapped[str | None] = mapped_column()
 
     apps: Mapped[list["AppModel"]] = relationship(
         back_populates="instance", passive_deletes="all"

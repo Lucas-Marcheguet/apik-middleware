@@ -48,6 +48,9 @@ class SqlInstanceRepository(SqlBaseRepository):
             url=model.url,
             api_type=ApiType(model.api_type),
             api_key=model.api_key,  # decrypted by EncryptedString
+            odoo_login=model.odoo_login,
+            models_synced_at=model.models_synced_at,
+            models_sync_error=model.models_sync_error,
         )
 
     @staticmethod
@@ -93,6 +96,7 @@ class SqlInstanceRepository(SqlBaseRepository):
                     "url": data.url,
                     "api_type": data.api_type,
                     "api_key": data.api_key,
+                    "odoo_login": data.odoo_login,
                 }
             )
         )

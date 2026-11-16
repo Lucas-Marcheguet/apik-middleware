@@ -33,6 +33,7 @@ TABLES = [
     "user_sessions",
     "instances",
     "instance_users",
+    "instance_models",
     "apps",
     "app_users",
     "api_keys",
@@ -114,7 +115,7 @@ def make_user(client) -> Callable[..., Awaitable[AuthUser]]:
 
 @pytest.fixture
 def make_instance(client) -> Callable[..., Awaitable[dict]]:
-    async def _make(owner: AuthUser, name: str = "inst") -> dict:
+    async def _make(owner: AuthUser, name: str = "inst", **overrides) -> dict:
         r = await client.post(
             "/instances",
             headers=owner.headers,
@@ -124,6 +125,7 @@ def make_instance(client) -> Callable[..., Awaitable[dict]]:
                 "url": "https://odoo.test",
                 "api_type": "json-2",
                 "api_key": "k",
+                **overrides,
             },
         )
         assert r.status_code == 201, r.text

@@ -38,9 +38,16 @@ ApiKeys = Annotated[ApiKeyService, Depends(get_api_key_service)]
 AppSettings = Annotated[Settings, Depends(get_settings)]
 
 
-def _instance_out(instance: Instance, role: Role) -> dict:
-    # InstanceResponse leaves api_key out (write-only).
-    return {**asdict(instance), "role": role}
+def _instance_out(instance: Instance, role: Role, tz: ZoneInfo) -> dict:
+    """Dates rendered in the configured timezone (APP_TIMEZONE).
+
+    InstanceResponse leaves api_key out (write-only) and odoo_login out for
+    members.
+    """
+    data = {**asdict(instance), "role": role}
+    if data["models_synced_at"] is not None:
+        data["models_synced_at"] = data["models_synced_at"].astimezone(tz)
+    return data
 
 
 def _api_key_out(key: ApiKey, tz: ZoneInfo) -> dict:
@@ -56,31 +63,39 @@ def _api_key_out(key: ApiKey, tz: ZoneInfo) -> dict:
 
 
 @router.get("", response_model=list[InstanceResponse])
-async def list_instances(user: CurrentUser, service: Instances):
+async def list_instances(user: CurrentUser, service: Instances, settings: AppSettings):
     return [
-        _instance_out(instance, role)
+        _instance_out(instance, role, settings.tzinfo)
         for instance, role in await service.list_instances(user)
     ]
 
 
 @router.post("", status_code=status.HTTP_201_CREATED, response_model=InstanceResponse)
-async def create_instance(body: InstanceCreate, user: CurrentUser, service: Instances):
+async def create_instance(
+    body: InstanceCreate, user: CurrentUser, service: Instances, settings: AppSettings
+):
     instance = await service.create_instance(user, NewInstance(**body.model_dump()))
-    return _instance_out(instance, Role.ADMIN)  # the creator is its first admin
+    return _instance_out(instance, Role.ADMIN, settings.tzinfo)  # the creator is its first admin
 
 
 @router.get("/{instance_id}", response_model=InstanceResponse)
-async def get_instance(instance_id: int, user: CurrentUser, service: Instances):
-    return _instance_out(*await service.get_instance(user, instance_id))
+async def get_instance(
+    instance_id: int, user: CurrentUser, service: Instances, settings: AppSettings
+):
+    return _instance_out(*await service.get_instance(user, instance_id), settings.tzinfo)
 
 
 @router.patch("/{instance_id}", response_model=InstanceResponse)
 async def update_instance(
-    instance_id: int, body: InstanceUpdate, user: CurrentUser, service: Instances
+    instance_id: int,
+    body: InstanceUpdate,
+    user: CurrentUser,
+    service: Instances,
+    settings: AppSettings,
 ):
     changes = InstanceChanges(**body.model_dump(exclude_unset=True))
     instance = await service.update_instance(user, instance_id, changes)
-    return _instance_out(instance, Role.ADMIN)  # only admins may update
+    return _instance_out(instance, Role.ADMIN, settings.tzinfo)  # only admins may update
 
 
 @router.delete("/{instance_id}", status_code=status.HTTP_204_NO_CONTENT)

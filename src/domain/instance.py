@@ -1,4 +1,5 @@
 from dataclasses import asdict, dataclass, field
+from datetime import datetime
 from enum import StrEnum
 from typing import Protocol
 
@@ -22,6 +23,9 @@ class Instance:
     api_type: ApiType
     # Decrypted Odoo API key: kept out of repr() so it never ends up in logs.
     api_key: str = field(repr=False)
+    odoo_login: str | None = None
+    models_synced_at: datetime | None = None
+    models_sync_error: str | None = None
 
 
 @dataclass
@@ -31,6 +35,7 @@ class NewInstance:
     url: str
     api_type: ApiType
     api_key: str = field(repr=False)
+    odoo_login: str | None = None
 
 
 @dataclass
@@ -42,6 +47,7 @@ class InstanceChanges:
     url: str | None = None
     api_type: ApiType | None = None
     api_key: str | None = field(default=None, repr=False)
+    odoo_login: str | None = None
 
     def as_dict(self) -> dict[str, object]:
         return {key: value for key, value in asdict(self).items() if value is not None}
