@@ -10,6 +10,7 @@ from uvicorn.logging import DefaultFormatter
 
 from config.settings import Settings
 from adapters.odoo.transport import make_odoo_http_client
+from adapters.odoo.xmlrpc import UidCache
 from adapters.sqlalchemy.database import make_engine, make_session_factory
 from domain.errors import (
     Conflict,
@@ -40,6 +41,7 @@ async def lifespan(app: FastAPI):
     app.state.session_factory = make_session_factory(engine)
     app.state.outbound_policy = OutboundPolicy.parse(settings.odoo_allowed_hosts)
     app.state.odoo_http = make_odoo_http_client(settings, app.state.outbound_policy)
+    app.state.odoo_uid_cache = UidCache()
 
     # Handle uvicorn colors
     handler = logging.StreamHandler()

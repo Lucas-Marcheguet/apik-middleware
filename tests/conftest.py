@@ -25,6 +25,10 @@ from psycopg import sql  # noqa: E402
 from sqlalchemy import text  # noqa: E402
 
 import cli  # noqa: E402
+from adapters.odoo import get_odoo_client_factory  # noqa: E402
+from domain.errors import OdooError  # noqa: E402
+from domain.instance import Instance  # noqa: E402
+from domain.odoo import OdooModelInfo  # noqa: E402
 from main import app  # noqa: E402
 
 # Every table holding test data. Kept explicit: a new table must be added here.
@@ -73,17 +77,49 @@ def test_database() -> None:
     cli._run_migrations()
 
 
+class FakeOdoo:
+    """An OdooClientFactory that is also the OdooClient: no network in API tests."""
+
+    def __init__(self) -> None:
+        self.reset()
+
+    def reset(self) -> None:
+        self.models: list[OdooModelInfo] = []
+        self.error: OdooError | None = None
+        self.list_calls = 0
+        self.instances: list[Instance] = []
+
+    def for_instance(self, instance: Instance) -> "FakeOdoo":
+        self.instances.append(instance)
+        return self
+
+    async def list_models(self) -> list[OdooModelInfo]:
+        self.list_calls += 1
+        if self.error is not None:
+            raise self.error
+        return list(self.models)
+
+    async def call(self, model, method, ids, params, context):
+        raise NotImplementedError
+
+
+_fake_odoo = FakeOdoo()
+
+
 @pytest.fixture(scope="session")
 async def client(test_database) -> AsyncIterator[httpx.AsyncClient]:
+    app.dependency_overrides[get_odoo_client_factory] = lambda: _fake_odoo
     async with app.router.lifespan_context(app):
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:
             yield c
+    app.dependency_overrides.pop(get_odoo_client_factory, None)
 
 
 @pytest.fixture(autouse=True)
 async def empty_tables(client) -> None:
     # Before (not after) each test: a crashed run cannot leak data into the next.
+    _fake_odoo.reset()
     async with app.state.session_factory() as session:
         await session.execute(
             text(f"TRUNCATE {', '.join(TABLES)} RESTART IDENTITY CASCADE")
@@ -144,3 +180,8 @@ def make_app(client) -> Callable[..., Awaitable[dict]]:
         return r.json()
 
     return _make
+
+
+@pytest.fixture
+def fake_odoo() -> FakeOdoo:
+    return _fake_odoo
