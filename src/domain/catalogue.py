@@ -39,6 +39,17 @@ class CatalogueRepository(Protocol):
 
     async def get(self, instance_id: int, entry_id: int) -> CatalogueEntry | None: ...
 
+    async def set_allowed(
+        self, instance_id: int, entry_ids: list[int], allowed: bool
+    ) -> int:
+        """Set is_allowed on the entries, in one UPDATE. Returns the number of
+        rows updated. Raises UnknownModels before writing when an id is not an
+        entry of the instance."""
+
+    async def key_counts(self, instance_id: int) -> dict[int, int]:
+        """Entry id -> number of distinct API keys with a right on it. Entries
+        without rights are absent."""
+
     async def add_manual(
         self, instance_id: int, model: str, name: str | None
     ) -> CatalogueEntry:

@@ -1,20 +1,21 @@
 from datetime import datetime
 
 from fastapi import Depends
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from adapters.sqlalchemy.database import get_session
 from adapters.sqlalchemy.models.catalogue import CatalogueEntryModel
 from adapters.sqlalchemy.models.instance import InstanceModel
+from adapters.sqlalchemy.models.permission import api_key_permissions
 from domain.catalogue import (
     CatalogueEntry,
     CatalogueRepository,
     ModelSource,
     SyncResult,
 )
-from domain.errors import CatalogueModelExists
+from domain.errors import CatalogueModelExists, UnknownModels
 from domain.odoo import OdooModelInfo
 
 from .base import UNIQUE_VIOLATION, SqlBaseRepository, violation
@@ -54,6 +55,46 @@ class SqlCatalogueRepository(SqlBaseRepository):
                 CatalogueEntryModel.id == entry_id,
             )
         )
+
+    async def set_allowed(
+        self, instance_id: int, entry_ids: list[int], allowed: bool
+    ) -> int:
+        wanted = set(entry_ids)
+        found = set(
+            await self.db_session.scalars(
+                select(CatalogueEntryModel.id).where(
+                    CatalogueEntryModel.instance_id == instance_id,
+                    CatalogueEntryModel.id.in_(wanted),
+                )
+            )
+        )
+        if missing := wanted - found:
+            raise UnknownModels("model_ids", list(missing))
+        result = await self.db_session.execute(
+            update(CatalogueEntryModel)
+            .where(
+                CatalogueEntryModel.instance_id == instance_id,
+                CatalogueEntryModel.id.in_(wanted),
+            )
+            .values(is_allowed=allowed)
+        )
+        await self.db_session.commit()
+        return result.rowcount
+
+    async def key_counts(self, instance_id: int) -> dict[int, int]:
+        rows = await self.db_session.execute(
+            select(
+                api_key_permissions.c.instance_model_id,
+                func.count(func.distinct(api_key_permissions.c.api_key_id)),
+            )
+            .join(
+                CatalogueEntryModel,
+                CatalogueEntryModel.id == api_key_permissions.c.instance_model_id,
+            )
+            .where(CatalogueEntryModel.instance_id == instance_id)
+            .group_by(api_key_permissions.c.instance_model_id)
+        )
+        return {entry_id: count for entry_id, count in rows}
 
     async def add_manual(
         self, instance_id: int, model: str, name: str | None

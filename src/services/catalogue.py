@@ -1,5 +1,6 @@
 from datetime import UTC, datetime
 
+from domain.access import Role
 from domain.catalogue import CatalogueEntry, CatalogueRepository, SyncResult
 from domain.errors import CatalogueModelNotFound, OdooCallError, OdooError, SyncedModelNotDeletable
 from domain.instance import Instance
@@ -23,9 +24,22 @@ class CatalogueService:
         self.catalogue = catalogue
         self.odoo = odoo
 
-    async def list_models(self, user: User, instance_id: int) -> list[CatalogueEntry]:
-        await self.access.instance(user, instance_id)
-        return await self.catalogue.list_entries(instance_id)
+    async def list_models(
+        self, user: User, instance_id: int
+    ) -> list[tuple[CatalogueEntry, int | None]]:
+        """Entries with their key count: an int for admins, None for members."""
+        _, role = await self.access.instance(user, instance_id)
+        entries = await self.catalogue.list_entries(instance_id)
+        if role != Role.ADMIN:
+            return [(entry, None) for entry in entries]
+        counts = await self.catalogue.key_counts(instance_id)
+        return [(entry, counts.get(entry.id, 0)) for entry in entries]
+
+    async def set_allowed(
+        self, user: User, instance_id: int, entry_ids: list[int], allowed: bool
+    ) -> int:
+        await self.access.admin_instance(user, instance_id)
+        return await self.catalogue.set_allowed(instance_id, entry_ids, allowed)
 
     async def sync(self, user: User, instance_id: int) -> SyncResult:
         instance = await self.access.admin_instance(user, instance_id)

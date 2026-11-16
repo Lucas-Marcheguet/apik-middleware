@@ -123,6 +123,17 @@ class CatalogueModelNotFound(NotFound):
     message = "Model not found"
 
 
+class UnknownModels(Unprocessable):
+    """Model ids that are not entries of the instance."""
+
+    def __init__(self, field: str, ids: list[int]):
+        self.field = field
+        super().__init__(
+            "Unknown model id(s) for this instance: "
+            + ", ".join(str(i) for i in sorted(ids))
+        )
+
+
 class CatalogueModelExists(Conflict):
     field = "model"
     message = "This model is already in the catalogue"

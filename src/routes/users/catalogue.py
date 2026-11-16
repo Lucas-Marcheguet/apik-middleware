@@ -6,7 +6,13 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, status
 
 from routes.users.instances import AppSettings, CurrentUser
-from schemas.instances.catalogue import ModelCreate, ModelResponse, SyncResponse
+from schemas.instances.catalogue import (
+    ModelAllowedResponse,
+    ModelAllowedUpdate,
+    ModelCreate,
+    ModelResponse,
+    SyncResponse,
+)
 from services import get_catalogue_service
 from services.catalogue import CatalogueService
 
@@ -17,7 +23,16 @@ Catalogue = Annotated[CatalogueService, Depends(get_catalogue_service)]
 
 @router.get("/{instance_id}/models", response_model=list[ModelResponse])
 async def list_models(instance_id: int, user: CurrentUser, service: Catalogue):
-    return await service.list_models(user, instance_id)
+    entries = await service.list_models(user, instance_id)
+    return [{**asdict(entry), "key_count": count} for entry, count in entries]
+
+
+@router.patch("/{instance_id}/models/allowed", response_model=ModelAllowedResponse)
+async def set_models_allowed(
+    instance_id: int, body: ModelAllowedUpdate, user: CurrentUser, service: Catalogue
+):
+    updated = await service.set_allowed(user, instance_id, body.model_ids, body.allowed)
+    return {"updated": updated}
 
 
 @router.post("/{instance_id}/models/sync", response_model=SyncResponse)

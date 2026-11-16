@@ -11,6 +11,15 @@ class ModelCreate(RequestModel):
     name: str | None = Field(default=None, min_length=1)
 
 
+class ModelAllowedUpdate(RequestModel):
+    model_ids: list[int] = Field(min_length=1)
+    allowed: bool
+
+
+class ModelAllowedResponse(BaseModel):
+    updated: int
+
+
 class ModelResponse(BaseModel):
     id: int
     model: str
@@ -18,6 +27,8 @@ class ModelResponse(BaseModel):
     source: ModelSource
     is_available: bool
     is_allowed: bool
+    # Number of keys with rights on the model: admins only, null for members.
+    key_count: int | None = None
 
 
 class SyncResponse(BaseModel):
