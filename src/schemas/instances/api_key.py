@@ -9,6 +9,8 @@ class ApiKeyCreate(RequestModel):
     # Omitted = never expires. A timezone is required ("...Z" or "+01:00"):
     # a naive datetime would be ambiguous.
     expires_at: AwareDatetime | None = None
+    # Start with a copy of the rights of this key (same app, revoked or not).
+    copy_permissions_from: int | None = None
 
     @field_validator("expires_at")
     @classmethod

@@ -242,3 +242,59 @@ async def test_access(client, world):
 async def test_unknown_right_rejected(client, world):
     r = await _put(client, world, [row(world.P, "delete")])
     assert r.status_code == 422, r.text
+
+
+async def _create_key(client, w: World, app_id: int, body: dict):
+    return await client.post(
+        f"/instances/{w.inst_id}/apps/{app_id}/api-keys", json=body, headers=w.alice.headers
+    )
+
+
+async def _list_keys(client, w: World, app_id: int) -> list[dict]:
+    r = await client.get(
+        f"/instances/{w.inst_id}/apps/{app_id}/api-keys", headers=w.alice.headers
+    )
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+async def test_copy_rights_at_creation(client, world):
+    w = world
+    await _put(client, w, [row(w.P, "read")])
+    r = await client.patch(
+        f"/instances/{w.inst_id}/models/allowed",
+        json={"model_ids": [w.P], "allowed": False},
+        headers=w.alice.headers,
+    )
+    assert r.status_code == 200, r.text
+
+    r = await _create_key(client, w, w.a1_id, {"copy_permissions_from": w.k1})
+    assert r.status_code == 201, r.text
+    new_url = (
+        f"/instances/{w.inst_id}/apps/{w.a1_id}/api-keys/{r.json()['id']}/permissions"
+    )
+    got = await client.get(new_url, headers=w.alice.headers)
+    assert got.status_code == 200, got.text
+    entries = {e["model"]: e for e in got.json()}
+    assert entries["res.partner"]["rights"] == ["read"]
+    assert entries["res.partner"]["is_allowed"] is False
+
+
+async def test_copy_from_revoked_key(client, world):
+    w = world
+    await _put(client, w, [row(w.P, "read")])
+    r = await client.delete(
+        f"/instances/{w.inst_id}/apps/{w.a1_id}/api-keys/{w.k1}", headers=w.alice.headers
+    )
+    assert r.status_code == 204, r.text
+    r = await _create_key(client, w, w.a1_id, {"copy_permissions_from": w.k1})
+    assert r.status_code == 201, r.text
+
+
+async def test_copy_from_other_app_creates_nothing(client, world):
+    w = world
+    before = await _list_keys(client, w, w.a1_id)
+    r = await _create_key(client, w, w.a1_id, {"copy_permissions_from": w.k2})
+    assert r.status_code == 422, r.text
+    assert r.json()["invalid_fields"][0]["field"] == "copy_permissions_from"
+    assert await _list_keys(client, w, w.a1_id) == before

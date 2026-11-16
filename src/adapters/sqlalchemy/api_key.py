@@ -1,11 +1,12 @@
 from datetime import datetime
 
 from fastapi import Depends
-from sqlalchemy import select
+from sqlalchemy import insert, literal, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from adapters.sqlalchemy.database import get_session
 from adapters.sqlalchemy.models.api_key import ApiKeyModel
+from adapters.sqlalchemy.models.permission import api_key_permissions
 from domain.api_key import ApiKey, ApiKeyRepository
 
 from .base import SqlBaseRepository
@@ -46,6 +47,7 @@ class SqlApiKeyRepository(SqlBaseRepository):
         prefix: str,
         created_at: datetime,
         expires_at: datetime | None,
+        copy_permissions_from: int | None = None,
     ) -> ApiKey:
         model = ApiKeyModel(
             id=None,
@@ -55,7 +57,22 @@ class SqlApiKeyRepository(SqlBaseRepository):
             created_at=created_at,
             expires_at=expires_at,
         )
-        await super().create(model)
+        self.db_session.add(model)
+        await self.db_session.flush()  # assigns the id
+        if copy_permissions_from is not None:
+            # Every row, active or not: the copy is exact (spec 5.3).
+            await self.db_session.execute(
+                insert(api_key_permissions).from_select(
+                    ["api_key_id", "instance_model_id", "method"],
+                    select(
+                        literal(model.id),
+                        api_key_permissions.c.instance_model_id,
+                        api_key_permissions.c.method,
+                    ).where(api_key_permissions.c.api_key_id == copy_permissions_from),
+                )
+            )
+        await self.db_session.commit()  # key and rights together
+        await self.db_session.refresh(model)
         return self._to_domain(model)
 
     async def revoke(self, app_id: int, key_id: int, at: datetime) -> ApiKey | None:

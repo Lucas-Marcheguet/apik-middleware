@@ -106,6 +106,11 @@ class Unprocessable(DomainError):
     field: str | None = None
 
 
+class InvalidCopySource(Unprocessable):
+    field = "copy_permissions_from"
+    message = "Rights can only be copied from another key of the same app"
+
+
 class InstanceUrlNotAllowed(Unprocessable):
     field = "url"
     message = (

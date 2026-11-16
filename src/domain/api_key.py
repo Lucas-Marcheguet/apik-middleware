@@ -31,7 +31,10 @@ class ApiKeyRepository(Protocol):
         prefix: str,
         created_at: datetime,
         expires_at: datetime | None,
-    ) -> ApiKey: ...
+        copy_permissions_from: int | None = None,
+    ) -> ApiKey:
+        """`copy_permissions_from`: id of a key whose rights are copied as is."""
+        ...
 
     async def revoke(self, app_id: int, key_id: int, at: datetime) -> ApiKey | None:
         """Mark the key revoked (idempotent). None if it does not belong to the app."""

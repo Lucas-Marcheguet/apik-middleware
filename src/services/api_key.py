@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 
 from domain.api_key import ApiKey, ApiKeyRepository
 from domain.app import App, AppRepository
-from domain.errors import ApiKeyNotFound, AppDisabled, InvalidApiKey
+from domain.errors import ApiKeyNotFound, AppDisabled, InvalidApiKey, InvalidCopySource
 from domain.user import User
 
 from .access import AccessService
@@ -37,9 +37,15 @@ class ApiKeyService:
         instance_id: int,
         app_id: int,
         expires_at: datetime | None = None,
+        copy_permissions_from: int | None = None,
     ) -> tuple[str, ApiKey]:
         """Returns the raw key (the only time it exists in clear) and its record."""
         app = await self._get_app(user, instance_id, app_id)
+        if (
+            copy_permissions_from is not None
+            and await self.api_keys.get(app.id, copy_permissions_from) is None
+        ):
+            raise InvalidCopySource()
         raw_key = API_KEY_PREFIX + secrets.token_urlsafe(32)
         key = await self.api_keys.create(
             app_id=app.id,
@@ -47,6 +53,7 @@ class ApiKeyService:
             prefix=raw_key[:DISPLAY_PREFIX_LENGTH],
             created_at=datetime.now(timezone.utc),
             expires_at=expires_at,
+            copy_permissions_from=copy_permissions_from,
         )
         return raw_key, key
 

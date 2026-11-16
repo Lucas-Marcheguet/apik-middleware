@@ -176,8 +176,13 @@ async def create_api_key(
     response: Response,
     body: ApiKeyCreate | None = None,
 ):
-    expires_at = body.expires_at if body else None
-    raw_key, key = await service.create_key(user, instance_id, app_id, expires_at)
+    raw_key, key = await service.create_key(
+        user,
+        instance_id,
+        app_id,
+        expires_at=body.expires_at if body else None,
+        copy_permissions_from=body.copy_permissions_from if body else None,
+    )
     # The response carries a secret: no proxy or client cache may keep it.
     response.headers["Cache-Control"] = "no-store"
     return {**_api_key_out(key, settings.tzinfo), "key": raw_key}
