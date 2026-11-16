@@ -81,6 +81,10 @@ class ApiKeyNotFound(NotFound):
     message = "API key not found"
 
 
+class GatewayDenied(Forbidden):
+    """A call through the middleware refused before reaching Odoo."""
+
+
 class NotInstanceAdmin(Forbidden):
     message = "Instance admin rights required"
 

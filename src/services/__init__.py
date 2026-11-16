@@ -26,6 +26,7 @@ from .access import AccessService
 from .api_key import ApiKeyService, AppAuthService
 from .auth import AuthService
 from .catalogue import CatalogueService
+from .gateway import GatewayService
 from .instance import AppService, InstanceService
 from .members import MemberService
 from .permission import PermissionService
@@ -139,6 +140,15 @@ def get_app_auth_service(
     api_keys: ApiKeyRepository = Depends(get_api_key_repository),
 ) -> AppAuthService:
     return AppAuthService(apps, api_keys)
+
+
+def get_gateway_service(
+    instances: InstanceRepository = Depends(get_instance_repository),
+    catalogue: CatalogueRepository = Depends(get_catalogue_repository),
+    permissions: PermissionRepository = Depends(get_permission_repository),
+    odoo: OdooClientFactory = Depends(get_odoo_client_factory),
+) -> GatewayService:
+    return GatewayService(instances, catalogue, permissions, odoo)
 
 
 async def get_current_app(

@@ -87,6 +87,9 @@ class PermissionRepository(Protocol):
         Includes models no longer allowed: their rights are stored but inactive.
         A stored right with an unknown name is skipped (and logged)."""
 
+    async def has_right(self, key_id: int, entry_id: int, right: Right) -> bool:
+        """True if the key holds `right` on the catalogue entry."""
+
     async def lock_for_replace(self, key_id: int, instance_id: int) -> ReplaceScope:
         """Start a replace: lock the key row (FOR UPDATE), then the instance's
         catalogue entries (FOR SHARE), and return them as seen under the locks.

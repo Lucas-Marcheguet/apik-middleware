@@ -56,6 +56,10 @@ class InstanceChanges:
 class InstanceRepository(Protocol):
     async def get_by_name(self, name: str) -> Instance | None: ...
 
+    async def get(self, instance_id: int) -> Instance | None:
+        """The instance by id, whoever is linked to it."""
+        ...
+
     async def get_for_user(self, instance_id: int, user_id: int) -> Instance | None:
         """The instance, only if `user_id` is linked to it."""
         ...

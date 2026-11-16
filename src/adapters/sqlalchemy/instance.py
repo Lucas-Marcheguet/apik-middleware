@@ -72,7 +72,12 @@ class SqlInstanceRepository(SqlBaseRepository):
             raise
 
     async def get_by_name(self, name: str) -> Instance | None:
-        model = await self.get(InstanceModel, name=name)
+        model = await super().get(InstanceModel, name=name)
+        return self._to_domain(model) if model else None
+
+    async def get(self, instance_id: int) -> Instance | None:  # type: ignore[override]
+        # Narrows the base `get(model, **filters)`: that one is reached with super().
+        model = await super().get(InstanceModel, id=instance_id)
         return self._to_domain(model) if model else None
 
     async def get_for_user(self, instance_id: int, user_id: int) -> Instance | None:
@@ -117,7 +122,7 @@ class SqlInstanceRepository(SqlBaseRepository):
         return self._to_domain(model)
 
     async def update(self, instance_id: int, changes: InstanceChanges) -> Instance | None:
-        model = await self.get(InstanceModel, id=instance_id)
+        model = await super().get(InstanceModel, id=instance_id)
         if model is None:
             return None
         for key, value in _column_values(changes.as_dict()).items():

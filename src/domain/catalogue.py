@@ -39,6 +39,9 @@ class CatalogueRepository(Protocol):
 
     async def get(self, instance_id: int, entry_id: int) -> CatalogueEntry | None: ...
 
+    async def get_by_model(self, instance_id: int, model: str) -> CatalogueEntry | None:
+        """The entry of the instance for this Odoo model name."""
+
     async def set_allowed(
         self, instance_id: int, entry_ids: list[int], allowed: bool
     ) -> int:

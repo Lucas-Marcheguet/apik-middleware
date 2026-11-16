@@ -46,6 +46,15 @@ class SqlCatalogueRepository(SqlBaseRepository):
         model = await self.get_model(instance_id, entry_id)
         return self._to_domain(model) if model else None
 
+    async def get_by_model(self, instance_id: int, model: str) -> CatalogueEntry | None:
+        entry = await self.db_session.scalar(
+            select(CatalogueEntryModel).where(
+                CatalogueEntryModel.instance_id == instance_id,
+                CatalogueEntryModel.model == model,
+            )
+        )
+        return self._to_domain(entry) if entry else None
+
     async def get_model(
         self, instance_id: int, entry_id: int
     ) -> CatalogueEntryModel | None:

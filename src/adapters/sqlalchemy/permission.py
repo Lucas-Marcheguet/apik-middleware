@@ -67,6 +67,16 @@ class SqlPermissionRepository(SqlBaseRepository):
             permission.rights.sort(key=order.index)
         return list(by_model.values())
 
+    async def has_right(self, key_id: int, entry_id: int, right: Right) -> bool:
+        found = await self.db_session.scalar(
+            select(api_key_permissions.c.api_key_id).where(
+                api_key_permissions.c.api_key_id == key_id,
+                api_key_permissions.c.instance_model_id == entry_id,
+                api_key_permissions.c.method == stored_method(right),
+            )
+        )
+        return found is not None
+
     async def lock_for_replace(self, key_id: int, instance_id: int) -> ReplaceScope:
         # Columns, not entities: an ApiKeyModel already loaded by this session
         # would keep its stale revoked_at (identity map).

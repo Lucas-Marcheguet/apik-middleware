@@ -17,6 +17,7 @@ os.environ["APP_DB_NAME"] = f"{Settings().db_name}_test"
 
 from collections.abc import AsyncIterator, Awaitable, Callable  # noqa: E402
 from dataclasses import dataclass  # noqa: E402
+from typing import Any  # noqa: E402
 
 import httpx  # noqa: E402
 import psycopg  # noqa: E402
@@ -89,6 +90,9 @@ class FakeOdoo:
         self.error: OdooError | None = None
         self.list_calls = 0
         self.instances: list[Instance] = []
+        self.call_result: Any = None
+        self.call_error: OdooError | None = None
+        self.calls: list[tuple] = []
 
     def for_instance(self, instance: Instance) -> "FakeOdoo":
         self.instances.append(instance)
@@ -101,7 +105,10 @@ class FakeOdoo:
         return list(self.models)
 
     async def call(self, model, method, ids, params, context):
-        raise NotImplementedError
+        self.calls.append((model, method, ids, params, context))
+        if self.call_error is not None:
+            raise self.call_error
+        return self.call_result
 
 
 _fake_odoo = FakeOdoo()

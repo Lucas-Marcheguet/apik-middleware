@@ -1,4 +1,5 @@
 import secrets
+from dataclasses import dataclass
 from datetime import datetime, timezone
 
 from domain.api_key import ApiKey, ApiKeyRepository
@@ -66,6 +67,14 @@ class ApiKeyService:
             raise ApiKeyNotFound()
 
 
+@dataclass(frozen=True)
+class AppCaller:
+    """The app and the key of a call."""
+
+    app: App
+    key: ApiKey
+
+
 class AppAuthService:
     """App side: resolve a raw `X-API-Key` to its app."""
 
@@ -73,7 +82,9 @@ class AppAuthService:
         self.apps = apps
         self.api_keys = api_keys
 
-    async def authenticate(self, raw_key: str) -> App:
+    async def resolve(self, raw_key: str) -> AppCaller:
+        """The app and key behind a raw key. Does not check `is_active`: a call
+        of a disabled app can still be attributed to it (call log)."""
         key = await self.api_keys.get_by_hash(hash_token(raw_key))
         if key is None:
             raise InvalidApiKey()
@@ -85,6 +96,10 @@ class AppAuthService:
         app = await self.apps.get_by_id(key.app_id)
         if app is None:
             raise InvalidApiKey()
-        if not app.is_active:
+        return AppCaller(app=app, key=key)
+
+    async def authenticate(self, raw_key: str) -> App:
+        caller = await self.resolve(raw_key)
+        if not caller.app.is_active:
             raise AppDisabled()
-        return app
+        return caller.app
