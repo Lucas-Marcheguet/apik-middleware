@@ -1,5 +1,4 @@
 from domain.api_key import ApiKeyRepository
-from domain.catalogue import CatalogueRepository
 from domain.errors import (
     ApiKeyNotFound,
     ApiKeyRevoked,
@@ -21,12 +20,10 @@ class PermissionService:
         self,
         access: AccessService,
         api_keys: ApiKeyRepository,
-        catalogue: CatalogueRepository,
         permissions: PermissionRepository,
     ):
         self.access = access
         self.api_keys = api_keys
-        self.catalogue = catalogue
         self.permissions = permissions
 
     async def _get_key(self, user: User, instance_id: int, app_id: int, key_id: int):
@@ -51,20 +48,29 @@ class PermissionService:
         grants: list[tuple[int, list[Right]]],
     ) -> list[KeyPermission]:
         """Replace the key's rights on the allowed models. Everything is
-        validated before anything is written."""
+        validated before anything is written, against the key and the catalogue
+        as locked for the write: concurrent replaces of one key are serialised,
+        and the last one wins whole."""
         key = await self._get_key(user, instance_id, app_id, key_id)
-        if key.revoked_at is not None:
-            raise ApiKeyRevoked()
-        ids = [model_id for model_id, _ in grants]
-        if len(set(ids)) != len(ids):
-            raise DuplicateModel()
-        entries = {e.id: e for e in await self.catalogue.list_entries(instance_id)}
-        if unknown := [i for i in ids if i not in entries]:
-            raise UnknownModels("model_id", unknown)
-        for model_id in ids:
-            if not entries[model_id].is_allowed:
-                raise ModelNotAllowed(entries[model_id].model)
-        await self.permissions.replace_allowed(
-            key.id, instance_id, {model_id: set(rights) for model_id, rights in grants}
-        )
+        scope = await self.permissions.lock_for_replace(key.id, instance_id)
+        try:
+            if scope.revoked:
+                raise ApiKeyRevoked()
+            ids = [model_id for model_id, _ in grants]
+            if len(set(ids)) != len(ids):
+                raise DuplicateModel()
+            entries = {e.id: e for e in scope.entries}
+            if unknown := [i for i in ids if i not in entries]:
+                raise UnknownModels("model_id", unknown)
+            for model_id in ids:
+                if not entries[model_id].is_allowed:
+                    raise ModelNotAllowed(entries[model_id].model)
+            await self.permissions.replace_allowed(
+                key.id,
+                {e.id for e in scope.entries if e.is_allowed},
+                {model_id: set(rights) for model_id, rights in grants},
+            )
+        except BaseException:
+            await self.permissions.release()
+            raise
         return await self.permissions.list_for_key(key.id)

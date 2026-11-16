@@ -60,15 +60,21 @@ class SqlCatalogueRepository(SqlBaseRepository):
         self, instance_id: int, entry_ids: list[int], allowed: bool
     ) -> int:
         wanted = set(entry_ids)
+        # Rows locked in id order, as a rights replace share-locks them: the
+        # UPDATE alone would lock in scan order and could deadlock with it.
         found = set(
             await self.db_session.scalars(
-                select(CatalogueEntryModel.id).where(
+                select(CatalogueEntryModel.id)
+                .where(
                     CatalogueEntryModel.instance_id == instance_id,
                     CatalogueEntryModel.id.in_(wanted),
                 )
+                .order_by(CatalogueEntryModel.id)
+                .with_for_update()
             )
         )
         if missing := wanted - found:
+            await self.db_session.rollback()  # release the row locks
             raise UnknownModels("model_ids", list(missing))
         result = await self.db_session.execute(
             update(CatalogueEntryModel)

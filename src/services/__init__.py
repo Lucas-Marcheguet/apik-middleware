@@ -129,10 +129,9 @@ def get_api_key_service(
 def get_permission_service(
     access: AccessService = Depends(get_access_service),
     api_keys: ApiKeyRepository = Depends(get_api_key_repository),
-    catalogue: CatalogueRepository = Depends(get_catalogue_repository),
     permissions: PermissionRepository = Depends(get_permission_repository),
 ) -> PermissionService:
-    return PermissionService(access, api_keys, catalogue, permissions)
+    return PermissionService(access, api_keys, permissions)
 
 
 def get_app_auth_service(
