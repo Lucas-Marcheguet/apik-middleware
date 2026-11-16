@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 
 from pydantic import AwareDatetime, BaseModel, field_validator
 
-from schemas.common import RequestModel
+from schemas.common import DbId, RequestModel
 
 
 class ApiKeyCreate(RequestModel):
@@ -10,7 +10,7 @@ class ApiKeyCreate(RequestModel):
     # a naive datetime would be ambiguous.
     expires_at: AwareDatetime | None = None
     # Start with a copy of the rights of this key (same app, revoked or not).
-    copy_permissions_from: int | None = None
+    copy_permissions_from: DbId | None = None
 
     @field_validator("expires_at")
     @classmethod

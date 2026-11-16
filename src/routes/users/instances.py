@@ -12,6 +12,7 @@ from domain.app import AppChanges, NewApp
 from domain.access import Role
 from domain.instance import Instance, InstanceChanges, NewInstance
 from domain.user import User
+from schemas.common import DbId
 from schemas.instances.api_key import (
     ApiKeyCreate,
     ApiKeyCreatedResponse,
@@ -84,14 +85,14 @@ async def create_instance(
 
 @router.get("/{instance_id}", response_model=InstanceResponse)
 async def get_instance(
-    instance_id: int, user: CurrentUser, service: Instances, settings: AppSettings
+    instance_id: DbId, user: CurrentUser, service: Instances, settings: AppSettings
 ):
     return _instance_out(*await service.get_instance(user, instance_id), settings.tzinfo)
 
 
 @router.patch("/{instance_id}", response_model=InstanceResponse)
 async def update_instance(
-    instance_id: int,
+    instance_id: DbId,
     body: InstanceUpdate,
     user: CurrentUser,
     service: Instances,
@@ -103,7 +104,7 @@ async def update_instance(
 
 
 @router.delete("/{instance_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_instance(instance_id: int, user: CurrentUser, service: Instances):
+async def delete_instance(instance_id: DbId, user: CurrentUser, service: Instances):
     await service.delete_instance(user, instance_id)
 
 
@@ -111,7 +112,7 @@ async def delete_instance(instance_id: int, user: CurrentUser, service: Instance
 
 
 @router.get("/{instance_id}/apps", response_model=list[AppResponse])
-async def list_apps(instance_id: int, user: CurrentUser, service: Apps):
+async def list_apps(instance_id: DbId, user: CurrentUser, service: Apps):
     return await service.list_apps(user, instance_id)
 
 
@@ -120,18 +121,18 @@ async def list_apps(instance_id: int, user: CurrentUser, service: Apps):
     status_code=status.HTTP_201_CREATED,
     response_model=AppResponse,
 )
-async def create_app(instance_id: int, body: AppCreate, user: CurrentUser, service: Apps):
+async def create_app(instance_id: DbId, body: AppCreate, user: CurrentUser, service: Apps):
     return await service.create_app(user, instance_id, NewApp(**body.model_dump()))
 
 
 @router.get("/{instance_id}/apps/{app_id}", response_model=AppResponse)
-async def get_app(instance_id: int, app_id: int, user: CurrentUser, service: Apps):
+async def get_app(instance_id: DbId, app_id: DbId, user: CurrentUser, service: Apps):
     return await service.get_app(user, instance_id, app_id)
 
 
 @router.patch("/{instance_id}/apps/{app_id}", response_model=AppResponse)
 async def update_app(
-    instance_id: int, app_id: int, body: AppUpdate, user: CurrentUser, service: Apps
+    instance_id: DbId, app_id: DbId, body: AppUpdate, user: CurrentUser, service: Apps
 ):
     changes = AppChanges(**body.model_dump(exclude_unset=True))
     return await service.update_app(user, instance_id, app_id, changes)
@@ -140,7 +141,7 @@ async def update_app(
 @router.delete(
     "/{instance_id}/apps/{app_id}", status_code=status.HTTP_204_NO_CONTENT
 )
-async def delete_app(instance_id: int, app_id: int, user: CurrentUser, service: Apps):
+async def delete_app(instance_id: DbId, app_id: DbId, user: CurrentUser, service: Apps):
     # The app's API keys are deleted with it (ON DELETE CASCADE).
     await service.delete_app(user, instance_id, app_id)
 
@@ -152,8 +153,8 @@ async def delete_app(instance_id: int, app_id: int, user: CurrentUser, service: 
     "/{instance_id}/apps/{app_id}/api-keys", response_model=list[ApiKeyResponse]
 )
 async def list_api_keys(
-    instance_id: int,
-    app_id: int,
+    instance_id: DbId,
+    app_id: DbId,
     user: CurrentUser,
     service: ApiKeys,
     settings: AppSettings,
@@ -168,8 +169,8 @@ async def list_api_keys(
     response_model=ApiKeyCreatedResponse,
 )
 async def create_api_key(
-    instance_id: int,
-    app_id: int,
+    instance_id: DbId,
+    app_id: DbId,
     user: CurrentUser,
     service: ApiKeys,
     settings: AppSettings,
@@ -193,7 +194,7 @@ async def create_api_key(
     status_code=status.HTTP_204_NO_CONTENT,
 )
 async def revoke_api_key(
-    instance_id: int, app_id: int, key_id: int, user: CurrentUser, service: ApiKeys
+    instance_id: DbId, app_id: DbId, key_id: DbId, user: CurrentUser, service: ApiKeys
 ):
     # Revocation, not deletion: the key stays listed with its revoked_at date.
     await service.revoke_key(user, instance_id, app_id, key_id)
@@ -206,16 +207,16 @@ _PERMISSIONS_PATH = "/{instance_id}/apps/{app_id}/api-keys/{key_id}/permissions"
 
 @router.get(_PERMISSIONS_PATH, response_model=list[PermissionResponse])
 async def get_key_permissions(
-    instance_id: int, app_id: int, key_id: int, user: CurrentUser, service: Permissions
+    instance_id: DbId, app_id: DbId, key_id: DbId, user: CurrentUser, service: Permissions
 ):
     return await service.get(user, instance_id, app_id, key_id)
 
 
 @router.put(_PERMISSIONS_PATH, response_model=list[PermissionResponse])
 async def replace_key_permissions(
-    instance_id: int,
-    app_id: int,
-    key_id: int,
+    instance_id: DbId,
+    app_id: DbId,
+    key_id: DbId,
     body: list[PermissionRow],
     user: CurrentUser,
     service: Permissions,

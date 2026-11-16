@@ -1,11 +1,11 @@
 from pydantic import BaseModel
 
 from domain.permission import Right
-from schemas.common import RequestModel
+from schemas.common import DbId, RequestModel
 
 
 class PermissionRow(RequestModel):
-    model_id: int
+    model_id: DbId
     rights: list[Right]
 
 

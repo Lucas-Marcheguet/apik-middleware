@@ -1,6 +1,9 @@
-from typing import Any
+from typing import Annotated, Any
 
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+# Postgres int4 primary keys: larger values would be a DB error (500), not a 422.
+DbId = Annotated[int, Field(ge=1, le=2**31 - 1)]
 
 
 class RequestModel(BaseModel):

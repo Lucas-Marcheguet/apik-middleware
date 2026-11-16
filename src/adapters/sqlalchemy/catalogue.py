@@ -56,6 +56,21 @@ class SqlCatalogueRepository(SqlBaseRepository):
             )
         )
 
+    @staticmethod
+    def _allowed_lock_query(instance_id: int, entry_ids: set[int] | list[int]):
+        # FOR NO KEY UPDATE (key_share): conflicts with another writer and with
+        # FOR SHARE (a rights replace), but not with the FOR KEY SHARE an FK
+        # insert takes, so key creation that copies rights cannot deadlock.
+        return (
+            select(CatalogueEntryModel.id)
+            .where(
+                CatalogueEntryModel.instance_id == instance_id,
+                CatalogueEntryModel.id.in_(entry_ids),
+            )
+            .order_by(CatalogueEntryModel.id)
+            .with_for_update(key_share=True)
+        )
+
     async def set_allowed(
         self, instance_id: int, entry_ids: list[int], allowed: bool
     ) -> int:
@@ -64,13 +79,7 @@ class SqlCatalogueRepository(SqlBaseRepository):
         # UPDATE alone would lock in scan order and could deadlock with it.
         found = set(
             await self.db_session.scalars(
-                select(CatalogueEntryModel.id)
-                .where(
-                    CatalogueEntryModel.instance_id == instance_id,
-                    CatalogueEntryModel.id.in_(wanted),
-                )
-                .order_by(CatalogueEntryModel.id)
-                .with_for_update()
+                self._allowed_lock_query(instance_id, wanted)
             )
         )
         if missing := wanted - found:

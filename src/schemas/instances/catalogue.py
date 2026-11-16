@@ -3,7 +3,7 @@ from datetime import datetime
 from pydantic import BaseModel, Field
 
 from domain.catalogue import ModelSource
-from schemas.common import RequestModel
+from schemas.common import DbId, RequestModel
 
 
 class ModelCreate(RequestModel):
@@ -12,7 +12,7 @@ class ModelCreate(RequestModel):
 
 
 class ModelAllowedUpdate(RequestModel):
-    model_ids: list[int] = Field(min_length=1)
+    model_ids: list[DbId] = Field(min_length=1)
     allowed: bool
 
 

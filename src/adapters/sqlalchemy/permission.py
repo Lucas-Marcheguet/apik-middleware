@@ -8,6 +8,7 @@ from adapters.sqlalchemy.database import get_session
 from adapters.sqlalchemy.models.api_key import ApiKeyModel
 from adapters.sqlalchemy.models.catalogue import CatalogueEntryModel
 from adapters.sqlalchemy.models.permission import api_key_permissions
+from domain.errors import ApiKeyNotFound
 from domain.permission import (
     RIGHT_PREFIX,
     KeyPermission,
@@ -69,11 +70,16 @@ class SqlPermissionRepository(SqlBaseRepository):
     async def lock_for_replace(self, key_id: int, instance_id: int) -> ReplaceScope:
         # Columns, not entities: an ApiKeyModel already loaded by this session
         # would keep its stale revoked_at (identity map).
-        revoked_at = await self.db_session.scalar(
-            select(ApiKeyModel.revoked_at)
-            .where(ApiKeyModel.id == key_id)
-            .with_for_update()
-        )
+        row = (
+            await self.db_session.execute(
+                select(ApiKeyModel.revoked_at)
+                .where(ApiKeyModel.id == key_id)
+                .with_for_update()
+            )
+        ).first()
+        if row is None:  # the key vanished between the lookup and the lock
+            raise ApiKeyNotFound()
+        revoked_at = row[0]
         # FOR SHARE blocks a concurrent allow/withdraw, sync or manual delete of
         # the entries until the replace commits. Locked in id order, and
         # refreshed over whatever this session already loaded.
