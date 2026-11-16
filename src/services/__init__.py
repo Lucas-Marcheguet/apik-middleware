@@ -7,6 +7,7 @@ from adapters.argon2.security import get_password_hasher
 from adapters.odoo import get_odoo_client_factory
 from adapters.sqlalchemy.api_key import get_api_key_repository
 from adapters.sqlalchemy.catalogue import get_catalogue_repository
+from adapters.sqlalchemy.permission import get_permission_repository
 from adapters.sqlalchemy.instance import get_app_repository, get_instance_repository
 from adapters.sqlalchemy.user import get_user_repository, get_user_session_repository
 from config.settings import Settings
@@ -17,6 +18,7 @@ from domain.errors import InvalidApiKey, InvalidSession
 from domain.instance import InstanceRepository
 from domain.network import OutboundPolicy
 from domain.odoo import OdooClientFactory
+from domain.permission import PermissionRepository
 from domain.security import PasswordHasherRepository
 from domain.user import User, UserRepository, UserSessionRepository
 
@@ -26,6 +28,7 @@ from .auth import AuthService
 from .catalogue import CatalogueService
 from .instance import AppService, InstanceService
 from .members import MemberService
+from .permission import PermissionService
 
 # auto_error=False: a missing header raises InvalidSession / InvalidApiKey
 # (401 via the exception handler in main.py) instead of FastAPI's default 403.
@@ -121,6 +124,15 @@ def get_api_key_service(
     api_keys: ApiKeyRepository = Depends(get_api_key_repository),
 ) -> ApiKeyService:
     return ApiKeyService(access, api_keys)
+
+
+def get_permission_service(
+    access: AccessService = Depends(get_access_service),
+    api_keys: ApiKeyRepository = Depends(get_api_key_repository),
+    catalogue: CatalogueRepository = Depends(get_catalogue_repository),
+    permissions: PermissionRepository = Depends(get_permission_repository),
+) -> PermissionService:
+    return PermissionService(access, api_keys, catalogue, permissions)
 
 
 def get_app_auth_service(

@@ -17,6 +17,7 @@ from schemas.instances.api_key import (
     ApiKeyCreatedResponse,
     ApiKeyResponse,
 )
+from schemas.instances.permission import PermissionResponse, PermissionRow
 from schemas.instances.app import AppCreate, AppResponse, AppUpdate
 from schemas.instances.instance import InstanceCreate, InstanceResponse, InstanceUpdate
 from services import (
@@ -24,10 +25,12 @@ from services import (
     get_app_service,
     get_current_user,
     get_instance_service,
+    get_permission_service,
     get_settings,
 )
 from services.api_key import ApiKeyService
 from services.instance import AppService, InstanceService
+from services.permission import PermissionService
 
 router = APIRouter(prefix="/instances", tags=["instances"])
 
@@ -35,6 +38,7 @@ CurrentUser = Annotated[User, Depends(get_current_user)]
 Instances = Annotated[InstanceService, Depends(get_instance_service)]
 Apps = Annotated[AppService, Depends(get_app_service)]
 ApiKeys = Annotated[ApiKeyService, Depends(get_api_key_service)]
+Permissions = Annotated[PermissionService, Depends(get_permission_service)]
 AppSettings = Annotated[Settings, Depends(get_settings)]
 
 
@@ -188,3 +192,29 @@ async def revoke_api_key(
 ):
     # Revocation, not deletion: the key stays listed with its revoked_at date.
     await service.revoke_key(user, instance_id, app_id, key_id)
+
+
+# ---------------------------------------------------------------- key rights
+
+_PERMISSIONS_PATH = "/{instance_id}/apps/{app_id}/api-keys/{key_id}/permissions"
+
+
+@router.get(_PERMISSIONS_PATH, response_model=list[PermissionResponse])
+async def get_key_permissions(
+    instance_id: int, app_id: int, key_id: int, user: CurrentUser, service: Permissions
+):
+    return await service.get(user, instance_id, app_id, key_id)
+
+
+@router.put(_PERMISSIONS_PATH, response_model=list[PermissionResponse])
+async def replace_key_permissions(
+    instance_id: int,
+    app_id: int,
+    key_id: int,
+    body: list[PermissionRow],
+    user: CurrentUser,
+    service: Permissions,
+):
+    # Replaces the key's whole set of rights on the allowed models.
+    grants = [(row.model_id, row.rights) for row in body]
+    return await service.replace(user, instance_id, app_id, key_id, grants)

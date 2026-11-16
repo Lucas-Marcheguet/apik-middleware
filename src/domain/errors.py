@@ -134,6 +134,22 @@ class UnknownModels(Unprocessable):
         )
 
 
+class ModelNotAllowed(Unprocessable):
+    field = "model_id"
+
+    def __init__(self, model: str):
+        super().__init__(f"Model not allowed for apps by the instance: {model}")
+
+
+class DuplicateModel(Unprocessable):
+    field = "model_id"
+    message = "Each model may appear only once"
+
+
+class ApiKeyRevoked(Conflict):
+    message = "Rights of a revoked key cannot be changed"
+
+
 class CatalogueModelExists(Conflict):
     field = "model"
     message = "This model is already in the catalogue"

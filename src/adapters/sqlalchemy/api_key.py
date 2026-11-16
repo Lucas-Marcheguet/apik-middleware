@@ -24,7 +24,11 @@ class SqlApiKeyRepository(SqlBaseRepository):
         )
 
     async def get_by_hash(self, key_hash: str) -> ApiKey | None:
-        model = await self.get(ApiKeyModel, key_hash=key_hash)
+        model = await SqlBaseRepository.get(self, ApiKeyModel, key_hash=key_hash)
+        return self._to_domain(model) if model else None
+
+    async def get(self, app_id: int, key_id: int) -> ApiKey | None:
+        model = await SqlBaseRepository.get(self, ApiKeyModel, id=key_id, app_id=app_id)
         return self._to_domain(model) if model else None
 
     async def list_for_app(self, app_id: int) -> list[ApiKey]:
@@ -55,7 +59,7 @@ class SqlApiKeyRepository(SqlBaseRepository):
         return self._to_domain(model)
 
     async def revoke(self, app_id: int, key_id: int, at: datetime) -> ApiKey | None:
-        model = await self.get(ApiKeyModel, id=key_id, app_id=app_id)
+        model = await SqlBaseRepository.get(self, ApiKeyModel, id=key_id, app_id=app_id)
         if model is None:
             return None
         if model.revoked_at is None:  # keep the first revocation date

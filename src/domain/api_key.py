@@ -18,6 +18,10 @@ class ApiKey:
 class ApiKeyRepository(Protocol):
     async def get_by_hash(self, key_hash: str) -> ApiKey | None: ...
 
+    async def get(self, app_id: int, key_id: int) -> ApiKey | None:
+        """None if the key does not belong to the app."""
+        ...
+
     async def list_for_app(self, app_id: int) -> list[ApiKey]: ...
 
     async def create(
