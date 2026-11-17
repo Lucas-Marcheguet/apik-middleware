@@ -1,6 +1,7 @@
 import asyncio
 import importlib
 import pkgutil
+import re
 from logging.config import fileConfig
 
 from sqlalchemy.engine import Connection
@@ -29,6 +30,23 @@ for _module in pkgutil.iter_modules(models.__path__):
 
 target_metadata = models.BaseModel.metadata
 
+_CALL_LOGS_OBJECT = re.compile(r"^(call_logs(_\d{4}_\d{2}.*)?|ix_call_logs_.*)$")
+
+
+def include_object(obj, name, type_, reflected, compare_to) -> bool:
+    """Keep autogenerate away from the hand-managed call_logs objects.
+
+    `call_logs` is partitioned by month (partitions are created and dropped at
+    runtime by the log maintenance job) and its indexes are written by hand in
+    its migration. Reflected, they are absent from the models, so autogenerate
+    would emit drop_table/drop_index for them, and the ORM mapping is not the
+    DDL source of truth (column types differ).
+    """
+    if name is not None and type_ in ("table", "index") and _CALL_LOGS_OBJECT.match(name):
+        return False
+    return True
+
+
 # Same engine factory (credentials, SSL options) as the API.
 settings = Settings()
 
@@ -39,6 +57,7 @@ def run_migrations_offline() -> None:
     context.configure(
         url=url,
         target_metadata=target_metadata,
+        include_object=include_object,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
     )
@@ -48,7 +67,11 @@ def run_migrations_offline() -> None:
 
 
 def do_run_migrations(connection: Connection) -> None:
-    context.configure(connection=connection, target_metadata=target_metadata)
+    context.configure(
+        connection=connection,
+        target_metadata=target_metadata,
+        include_object=include_object,
+    )
 
     with context.begin_transaction():
         context.run_migrations()

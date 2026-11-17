@@ -1,3 +1,5 @@
+import asyncio
+import contextlib
 import logging
 import time
 from contextlib import asynccontextmanager
@@ -23,6 +25,7 @@ from domain.errors import (
 )
 from domain.network import OutboundPolicy
 from services.call_recorder import CallRecorder
+from services.log_maintenance import log_maintenance_loop
 from routes.apps.json2 import router as json2_router
 from routes.apps.me import router as app_me_router
 from routes.auth import router as auth_router
@@ -59,7 +62,15 @@ async def lifespan(app: FastAPI):
     logging.basicConfig(level=settings.log_level, handlers=[handler])
     _logger.debug("Application state initialized with settings and session factory.")
 
-    yield
+    maintenance = asyncio.create_task(
+        log_maintenance_loop(app.state.session_factory, settings)
+    )
+    try:
+        yield
+    finally:
+        maintenance.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await maintenance
     await app.state.odoo_http.aclose()
     await engine.dispose()
 

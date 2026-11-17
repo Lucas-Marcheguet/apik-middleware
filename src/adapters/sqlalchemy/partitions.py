@@ -68,3 +68,15 @@ async def list_partitions(conn) -> list[tuple[str, date]]:
         year, month = name.removeprefix(f"{PARENT_TABLE}_").split("_")
         partitions.append((name, date(int(year), int(month), 1)))
     return partitions
+
+
+async def drop_partition(conn, month: date) -> str:
+    """Drop the partition of `month` (name built from a date only). Returns its name."""
+    name = partition_name(month)
+    await conn.execute(text(f"DROP TABLE IF EXISTS {name}"))
+    return name
+
+
+def next_month_start(month: date) -> date:
+    """First day of the month after `month` (the exclusive upper bound of its partition)."""
+    return _next_month(month)
