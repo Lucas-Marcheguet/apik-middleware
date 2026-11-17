@@ -15,6 +15,10 @@ class AppUpdate(PartialUpdate):
     is_active: bool | None = None
 
 
+class AppDebugUpdate(RequestModel):
+    enabled: bool
+
+
 class AppResponse(BaseModel):
     id: int
     instance_id: int

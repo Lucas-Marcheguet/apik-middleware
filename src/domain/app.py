@@ -1,8 +1,11 @@
 from dataclasses import asdict, dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Protocol
 
 from domain.user import User
+
+
+DEBUG_WINDOW = timedelta(hours=24)
 
 
 @dataclass
@@ -48,6 +51,12 @@ class AppRepository(Protocol):
     async def update(self, instance_id: int, app_id: int, changes: AppChanges) -> App | None: ...
 
     async def delete(self, instance_id: int, app_id: int) -> bool: ...
+
+    async def set_debug_until(
+        self, instance_id: int, app_id: int, until: datetime | None
+    ) -> App | None:
+        """Open (or close, with None) the debug window. None if the app is not found."""
+        ...
 
     async def list_visible(self, user_id: int) -> list[App]:
         """Every app the user sees, across instances: all apps of the instances

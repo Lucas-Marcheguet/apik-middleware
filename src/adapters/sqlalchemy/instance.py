@@ -1,3 +1,5 @@
+from datetime import datetime
+
 from fastapi import Depends
 from sqlalchemy import Select, delete, exists, insert, or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -290,6 +292,16 @@ class SqlAppRepository(SqlBaseRepository):
             return None
         for key, value in changes.as_dict().items():
             setattr(model, key, value)
+        await self.db_session.commit()
+        return self._to_domain(model)
+
+    async def set_debug_until(
+        self, instance_id: int, app_id: int, until: datetime | None
+    ) -> App | None:
+        model = await super().get(AppModel, id=app_id, instance_id=instance_id)
+        if model is None:
+            return None
+        model.debug_until = until
         await self.db_session.commit()
         return self._to_domain(model)
 

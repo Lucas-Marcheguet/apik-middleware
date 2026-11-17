@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, Response, status
 
 from config.settings import Settings
 from domain.api_key import ApiKey
-from domain.app import AppChanges, NewApp
+from domain.app import App, AppChanges, NewApp
 from domain.access import Role
 from domain.instance import Instance, InstanceChanges, NewInstance
 from domain.user import User
@@ -19,7 +19,7 @@ from schemas.instances.api_key import (
     ApiKeyResponse,
 )
 from schemas.instances.permission import PermissionResponse, PermissionRow
-from schemas.instances.app import AppCreate, AppResponse, AppUpdate
+from schemas.instances.app import AppCreate, AppDebugUpdate, AppResponse, AppUpdate
 from schemas.instances.instance import InstanceCreate, InstanceResponse, InstanceUpdate
 from services import (
     get_api_key_service,
@@ -61,6 +61,14 @@ def _api_key_out(key: ApiKey, tz: ZoneInfo) -> dict:
     for name in ("created_at", "expires_at", "revoked_at"):
         if data[name] is not None:
             data[name] = data[name].astimezone(tz)
+    return data
+
+
+def _app_out(app: App, tz: ZoneInfo) -> dict:
+    """Dates rendered in the configured timezone (APP_TIMEZONE)."""
+    data = asdict(app)
+    if data["debug_until"] is not None:
+        data["debug_until"] = data["debug_until"].astimezone(tz)
     return data
 
 
@@ -112,8 +120,11 @@ async def delete_instance(instance_id: DbId, user: CurrentUser, service: Instanc
 
 
 @router.get("/{instance_id}/apps", response_model=list[AppResponse])
-async def list_apps(instance_id: DbId, user: CurrentUser, service: Apps):
-    return await service.list_apps(user, instance_id)
+async def list_apps(
+    instance_id: DbId, user: CurrentUser, service: Apps, settings: AppSettings
+):
+    apps = await service.list_apps(user, instance_id)
+    return [_app_out(app, settings.tzinfo) for app in apps]
 
 
 @router.post(
@@ -121,21 +132,54 @@ async def list_apps(instance_id: DbId, user: CurrentUser, service: Apps):
     status_code=status.HTTP_201_CREATED,
     response_model=AppResponse,
 )
-async def create_app(instance_id: DbId, body: AppCreate, user: CurrentUser, service: Apps):
-    return await service.create_app(user, instance_id, NewApp(**body.model_dump()))
+async def create_app(
+    instance_id: DbId,
+    body: AppCreate,
+    user: CurrentUser,
+    service: Apps,
+    settings: AppSettings,
+):
+    app = await service.create_app(user, instance_id, NewApp(**body.model_dump()))
+    return _app_out(app, settings.tzinfo)
 
 
 @router.get("/{instance_id}/apps/{app_id}", response_model=AppResponse)
-async def get_app(instance_id: DbId, app_id: DbId, user: CurrentUser, service: Apps):
-    return await service.get_app(user, instance_id, app_id)
+async def get_app(
+    instance_id: DbId,
+    app_id: DbId,
+    user: CurrentUser,
+    service: Apps,
+    settings: AppSettings,
+):
+    return _app_out(await service.get_app(user, instance_id, app_id), settings.tzinfo)
 
 
 @router.patch("/{instance_id}/apps/{app_id}", response_model=AppResponse)
 async def update_app(
-    instance_id: DbId, app_id: DbId, body: AppUpdate, user: CurrentUser, service: Apps
+    instance_id: DbId,
+    app_id: DbId,
+    body: AppUpdate,
+    user: CurrentUser,
+    service: Apps,
+    settings: AppSettings,
 ):
     changes = AppChanges(**body.model_dump(exclude_unset=True))
-    return await service.update_app(user, instance_id, app_id, changes)
+    app = await service.update_app(user, instance_id, app_id, changes)
+    return _app_out(app, settings.tzinfo)
+
+
+@router.put("/{instance_id}/apps/{app_id}/debug", response_model=AppResponse)
+async def set_app_debug(
+    instance_id: DbId,
+    app_id: DbId,
+    body: AppDebugUpdate,
+    user: CurrentUser,
+    service: Apps,
+    settings: AppSettings,
+):
+    # Admin only: opens a 24 h window of payload capture, or closes it.
+    app = await service.set_debug(user, instance_id, app_id, body.enabled)
+    return _app_out(app, settings.tzinfo)
 
 
 @router.delete(

@@ -1,5 +1,7 @@
 from domain.access import Role
-from domain.app import App, AppChanges, AppRepository, NewApp
+from datetime import datetime, timezone
+
+from domain.app import DEBUG_WINDOW, App, AppChanges, AppRepository, NewApp
 from domain.errors import AppNotFound, InstanceNotFound, OdooError
 from domain.instance import Instance, InstanceChanges, InstanceRepository, NewInstance
 from domain.network import OutboundPolicy
@@ -101,6 +103,17 @@ class AppService:
     ) -> App:
         await self.access.admin_instance(user, instance_id)
         app = await self.apps.update(instance_id, app_id, changes)
+        if app is None:
+            raise AppNotFound()
+        return app
+
+    async def set_debug(
+        self, user: User, instance_id: int, app_id: int, enabled: bool
+    ) -> App:
+        """Open a 24 h debug window (restarted if already open), or close it."""
+        await self.access.admin_instance(user, instance_id)
+        until = datetime.now(timezone.utc) + DEBUG_WINDOW if enabled else None
+        app = await self.apps.set_debug_until(instance_id, app_id, until)
         if app is None:
             raise AppNotFound()
         return app
