@@ -1,9 +1,12 @@
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Protocol
+from typing import Literal, Protocol
 
 ERROR_MESSAGE_MAX = 500
 PAYLOAD_MAX_BYTES = 1024 * 1024
+PAGE_SIZE = 50
+COUNT_CAP = 10_000
 
 
 @dataclass
@@ -38,6 +41,40 @@ class CallPayload:
     response_truncated: bool
 
 
+@dataclass
+class CallLogEntry(CallRecord):
+    """A stored entry. `payload` is only filled by `get`."""
+
+    id: int
+    has_payload: bool
+    payload: CallPayload | None = None
+
+
+@dataclass
+class LogFilters:
+    instance_id: int
+    date_from: datetime  # inclusive
+    date_to: datetime  # exclusive
+    # Member restriction, set by the service: None = unrestricted (admins),
+    # an empty list = no visible app, hence no rows.
+    app_ids: list[int] | None = None
+    app_id: int | None = None
+    api_key_id: int | None = None
+    model: str | None = None
+    method: str | None = None
+    outcome: Literal["success", "error"] | None = None
+    status: int | None = None
+    q: str | None = None
+
+
+@dataclass
+class LogPage:
+    items: list[CallLogEntry]
+    next_cursor: str | None
+    count: int  # capped at COUNT_CAP
+    count_capped: bool
+
+
 def truncate_body(raw: bytes) -> tuple[str, bool]:
     """Decode a body as UTF-8 (invalid bytes replaced), capped so that the
     stored text encodes to at most PAYLOAD_MAX_BYTES.
@@ -58,4 +95,19 @@ class CallLogRepository(Protocol):
     async def add(self, record: CallRecord, payload: CallPayload | None) -> int:
         """Insert the entry and, when there is a payload, its row, in one
         transaction. Returns the entry id."""
+        ...
+
+    async def search(
+        self, filters: LogFilters, cursor: str | None, limit: int = PAGE_SIZE
+    ) -> LogPage:
+        """Newest first (keyset on created_at, id). A malformed cursor raises
+        InvalidCursor. The count ignores the cursor."""
+        ...
+
+    async def get(self, instance_id: int, log_id: int) -> CallLogEntry | None:
+        """One entry of the instance, payload included."""
+        ...
+
+    def stream(self, filters: LogFilters) -> AsyncIterator[CallLogEntry]:
+        """Every matching entry, newest first, read with a server-side cursor."""
         ...

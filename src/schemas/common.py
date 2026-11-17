@@ -5,6 +5,9 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 # Postgres int4 primary keys: larger values would be a DB error (500), not a 422.
 DbId = Annotated[int, Field(ge=1, le=2**31 - 1)]
 
+# Log ids are bigint.
+LogId = Annotated[int, Field(ge=1, le=2**63 - 1)]
+
 
 class RequestModel(BaseModel):
     # Unknown fields are rejected (e.g. a typo like "api_tpye" is reported

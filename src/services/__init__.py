@@ -6,6 +6,7 @@ from fastapi.security import APIKeyHeader, HTTPAuthorizationCredentials, HTTPBea
 from adapters.argon2.security import get_password_hasher
 from adapters.odoo import get_odoo_client_factory
 from adapters.sqlalchemy.api_key import get_api_key_repository
+from adapters.sqlalchemy.call_log import SqlCallLogRepository, get_call_log_repository
 from adapters.sqlalchemy.catalogue import get_catalogue_repository
 from adapters.sqlalchemy.permission import get_permission_repository
 from adapters.sqlalchemy.instance import get_app_repository, get_instance_repository
@@ -13,6 +14,7 @@ from adapters.sqlalchemy.user import get_user_repository, get_user_session_repos
 from config.settings import Settings
 from domain.api_key import ApiKeyRepository
 from domain.app import App, AppRepository
+from domain.call_log import CallLogRepository
 from domain.catalogue import CatalogueRepository
 from domain.errors import InvalidApiKey, InvalidSession
 from domain.instance import InstanceRepository
@@ -25,6 +27,7 @@ from domain.user import User, UserRepository, UserSessionRepository
 from .access import AccessService
 from .api_key import ApiKeyService, AppAuthService
 from .auth import AuthService
+from .call_logs import CallLogService
 from .call_recorder import CallRecorder
 from .catalogue import CatalogueService
 from .gateway import GatewayService
@@ -91,6 +94,17 @@ def get_access_service(
     apps: AppRepository = Depends(get_app_repository),
 ) -> AccessService:
     return AccessService(instances, apps)
+
+
+def get_call_log_service(
+    request: Request,
+    access: AccessService = Depends(get_access_service),
+    apps: AppRepository = Depends(get_app_repository),
+    logs: CallLogRepository = Depends(get_call_log_repository),
+) -> CallLogService:
+    return CallLogService(
+        access, apps, logs, request.app.state.session_factory, SqlCallLogRepository
+    )
 
 
 def get_member_service(

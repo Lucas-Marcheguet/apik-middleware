@@ -32,6 +32,7 @@ from routes.auth import router as auth_router
 from routes.users.apps import router as apps_router
 from routes.users.catalogue import router as catalogue_router
 from routes.users.instances import router as instances_router
+from routes.users.logs import router as logs_router
 from routes.users.members import router as members_router
 
 _logger = logging.getLogger(__name__)
@@ -174,6 +175,7 @@ app.include_router(auth_router)
 app.include_router(instances_router)
 app.include_router(catalogue_router)
 app.include_router(members_router)
+app.include_router(logs_router)
 app.include_router(apps_router)
 app.include_router(app_me_router)
 app.include_router(json2_router)

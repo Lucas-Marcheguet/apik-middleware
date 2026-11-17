@@ -128,6 +128,20 @@ class InstanceUrlInvalid(Unprocessable):
     message = "URL must use http or https and include a host"
 
 
+class LogNotFound(NotFound):
+    message = "Log entry not found"
+
+
+class InvalidCursor(Unprocessable):
+    field = "cursor"
+    message = "Invalid page cursor"
+
+
+class InvalidLogRange(Unprocessable):
+    field = "from"
+    message = "`from` must be before `to`"
+
+
 class CatalogueModelNotFound(NotFound):
     message = "Model not found"
 
