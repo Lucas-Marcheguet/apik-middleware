@@ -244,8 +244,8 @@ async def test_member_visibility(client, world):
         assert (await client.get(world.url + path, headers=carol)).status_code == 404
 
 
-async def test_app_member_without_rows_in_other_apps(client, world, make_user, make_app):
-    # A member of an app with no logs gets an empty page, never "no restriction".
+async def test_member_of_app_without_logs_sees_nothing(client, world, make_user, make_app):
+    # A member of an app that has no logs gets an empty page.
     a3 = (await make_app(world.alice, world.inst, "a3"))["id"]
     erin = await make_user("erin")
     await client.post(
@@ -345,3 +345,28 @@ async def test_bad_cursor_422(client, world):
         )
         assert r.status_code == 422, bad
         assert r.json()["invalid_fields"][0]["field"] == "cursor"
+
+
+async def test_empty_app_ids_means_no_rows_not_no_restriction(client, world):
+    """Fail closed: app_ids == [] matches nothing; only None is unrestricted."""
+    from adapters.sqlalchemy.call_log import SqlCallLogRepository
+    from domain.call_log import LogFilters
+
+    now = datetime.now(timezone.utc)
+    await _insert([_row(world), _row(world, app_id=world.a2)])
+
+    def filters(app_ids):
+        return LogFilters(
+            instance_id=world.inst,
+            date_from=now - timedelta(days=1),
+            date_to=now,
+            app_ids=app_ids,
+        )
+
+    async with main.app.state.session_factory() as session:
+        repo = SqlCallLogRepository(session)
+        page = await repo.search(filters([]), None)
+        assert page.items == [] and page.count == 0 and page.next_cursor is None
+        assert [e async for e in repo.stream(filters([]))] == []
+        assert (await repo.search(filters(None), None)).count == 2
+        assert (await repo.search(filters([world.a1]), None)).count == 1
