@@ -29,6 +29,7 @@ from services.log_maintenance import log_maintenance_loop
 from routes.apps.json2 import router as json2_router
 from routes.apps.me import router as app_me_router
 from routes.auth import router as auth_router
+from routes.users.api_docs import router as api_docs_router
 from routes.users.apps import router as apps_router
 from routes.users.catalogue import router as catalogue_router
 from routes.users.instances import router as instances_router
@@ -76,7 +77,9 @@ async def lifespan(app: FastAPI):
     await engine.dispose()
 
 
-app = FastAPI(lifespan=lifespan)
+# FastAPI's own docs are off in every environment (spec §5.6): the apps' API
+# reference is served to logged-in users only, by routes/users/api_docs.py.
+app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
 
 # Handlers match the error families of domain/errors.py: every subclass
@@ -179,3 +182,4 @@ app.include_router(logs_router)
 app.include_router(apps_router)
 app.include_router(app_me_router)
 app.include_router(json2_router)
+app.include_router(api_docs_router)
