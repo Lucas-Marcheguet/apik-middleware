@@ -6,6 +6,7 @@ the user-facing API."""
 import json
 import logging
 import time
+import uuid
 from typing import Annotated, Any
 
 from datetime import UTC, datetime
@@ -44,7 +45,7 @@ from services.call_recorder import CallRecorder
 from services.gateway import GatewayService
 
 logger = logging.getLogger(__name__)
-router = APIRouter(prefix="/json/2", tags=["json2"])
+router = APIRouter(prefix="/app/{app_uuid}/json/2", tags=["json2"])
 
 
 class BodyError(Exception):
@@ -181,6 +182,7 @@ def _error_of(status: int, response_body: bytes) -> tuple[str, str | None] | Non
 
 @router.post("/{model}/{method}")
 async def call_odoo(
+    app_uuid: str,
     model: str,
     method: str,
     request: Request,
@@ -208,7 +210,16 @@ async def call_odoo(
                 raise InvalidApiKey("Missing API key")
             # `resolve`, not `authenticate`: the gateway trusts this caller, and
             # the call log needs it even when the app is disabled.
-            caller = await auth.resolve(raw_key)
+            resolved = await auth.resolve(raw_key)
+            # The key must belong to the app named in the URL. Refused like a
+            # bad key, and not recorded: `caller` stays unset.
+            try:
+                requested = uuid.UUID(app_uuid)
+            except (ValueError, AttributeError):
+                raise InvalidApiKey() from None
+            if resolved.app.uuid != requested:
+                raise InvalidApiKey()
+            caller = resolved
             # A disabled app is refused first (spec §5.4 step 1), before its
             # body is read or checked.
             if not caller.app.is_active:

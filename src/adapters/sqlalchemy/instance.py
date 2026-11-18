@@ -260,6 +260,7 @@ class SqlAppRepository(SqlBaseRepository):
             instance_id=model.instance_id,
             name=model.name,
             is_active=model.is_active,
+            uuid=model.uuid,
             debug_until=model.debug_until,
         )
 

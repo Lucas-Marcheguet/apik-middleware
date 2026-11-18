@@ -1,4 +1,5 @@
 from datetime import datetime
+from uuid import UUID
 
 from pydantic import BaseModel, Field
 
@@ -24,4 +25,5 @@ class AppResponse(BaseModel):
     instance_id: int
     name: str
     is_active: bool
+    uuid: UUID
     debug_until: datetime | None = None

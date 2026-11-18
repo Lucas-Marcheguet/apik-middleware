@@ -4,6 +4,7 @@ bodies in call_log_payloads only during the app's debug window."""
 import asyncio
 import json
 import logging
+import uuid
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -17,12 +18,17 @@ from domain.errors import OdooCallError
 from domain.odoo import OdooModelInfo
 
 P = OdooModelInfo("res.partner", "Contact")
+APP_UUID = uuid.uuid4()
 
 
 class World:
-    def __init__(self, inst_id, app_id, key_id, key_prefix, raw_key, headers):
+    def __init__(self, app_uuid, inst_id, app_id, key_id, key_prefix, raw_key, headers):
+        self.app_uuid = app_uuid
         self.inst_id, self.app_id, self.key_id = inst_id, app_id, key_id
         self.key_prefix, self.raw_key, self.headers = key_prefix, raw_key, headers
+
+    def url(self, path: str) -> str:
+        return f"/app/{self.app_uuid}/json/2/{path}"
 
     @property
     def key(self) -> dict:
@@ -55,7 +61,7 @@ async def world(client, make_user, make_instance, make_app, fake_odoo) -> World:
     )
     assert r.status_code == 200, r.text
     return World(
-        inst["id"], app["id"], key["id"], key["prefix"], key["key"], alice.headers
+        app["uuid"], inst["id"], app["id"], key["id"], key["prefix"], key["key"], alice.headers
     )
 
 
@@ -86,7 +92,7 @@ async def test_success_logged(client, world, fake_odoo):
     fake_odoo.call_result = [{"id": 1}]
     body = json.dumps({"fields": ["name"], "domain": [], "context": {"lang": "fr"}})
     r = await client.post(
-        "/json/2/res.partner/search_read", content=body, headers=world.key
+        world.url("res.partner/search_read"), content=body, headers=world.key
     )
     assert r.status_code == 200, r.text
     (row,) = await _rows()
@@ -111,10 +117,10 @@ async def test_success_logged(client, world, fake_odoo):
 
 
 async def test_refusals_logged(client, world):
-    r = await client.post("/json/2/res.partner/write", json={}, headers=world.key)
+    r = await client.post(world.url("res.partner/write"), json={}, headers=world.key)
     assert r.status_code == 403
     r = await client.post(
-        "/json/2/res.partner/read", json={"ids": [True]}, headers=world.key
+        world.url("res.partner/read"), json={"ids": [True]}, headers=world.key
     )
     assert r.status_code == 422
     first, second = await _rows()
@@ -126,7 +132,7 @@ async def test_refusals_logged(client, world):
 
 async def test_ids_count_and_param_names(client, world):
     r = await client.post(
-        "/json/2/res.partner/read",
+        world.url("res.partner/read"),
         json={"ids": [1, 2, 3], "fields": ["name"]},
         headers=world.key,
     )
@@ -138,7 +144,7 @@ async def test_ids_count_and_param_names(client, world):
 
 async def test_invalid_json_logged_without_shape(client, world):
     r = await client.post(
-        "/json/2/res.partner/read",
+        world.url("res.partner/read"),
         content=b"not json",
         headers={**world.key, "Content-Type": "application/json"},
     )
@@ -156,7 +162,7 @@ async def test_disabled_app_logged(client, world):
         headers=world.headers,
     )
     assert r.status_code == 200, r.text
-    r = await client.post("/json/2/res.partner/read", json={}, headers=world.key)
+    r = await client.post(world.url("res.partner/read"), json={}, headers=world.key)
     assert r.status_code == 403
     (row,) = await _rows()
     assert row["status"] == 403
@@ -164,10 +170,10 @@ async def test_disabled_app_logged(client, world):
 
 
 async def test_invalid_key_not_logged(client, world):
-    r = await client.post("/json/2/res.partner/read", json={})
+    r = await client.post(world.url("res.partner/read"), json={})
     assert r.status_code == 401
     r = await client.post(
-        "/json/2/res.partner/read", json={}, headers={"X-API-Key": "nope"}
+        world.url("res.partner/read"), json={}, headers={"X-API-Key": "nope"}
     )
     assert r.status_code == 401
     assert await _rows() == []
@@ -177,7 +183,7 @@ async def test_odoo_error_logged(client, world, fake_odoo):
     fake_odoo.call_error = OdooCallError(
         422, "odoo.exceptions.ValidationError", "x" * 800
     )
-    r = await client.post("/json/2/res.partner/read", json={}, headers=world.key)
+    r = await client.post(world.url("res.partner/read"), json={}, headers=world.key)
     assert r.status_code == 422
     (row,) = await _rows()
     assert row["error_name"] == "odoo.exceptions.ValidationError"
@@ -187,7 +193,7 @@ async def test_odoo_error_logged(client, world, fake_odoo):
 
 async def test_unexpected_exception_logged_as_500(client, world, fake_odoo):
     fake_odoo.call_error = RuntimeError("secret boom")
-    r = await client.post("/json/2/res.partner/read", json={}, headers=world.key)
+    r = await client.post(world.url("res.partner/read"), json={}, headers=world.key)
     assert r.status_code == 500
     assert r.json()["name"] == "apik_middleware.InternalError"
     (row,) = await _rows()
@@ -201,7 +207,7 @@ async def test_debug_payload_window(client, world, fake_odoo):
     body = json.dumps({"domain": [["name", "=", "Zoé"]]})
     await _set_debug_until(world, datetime.now(timezone.utc) + timedelta(hours=1))
     r = await client.post(
-        "/json/2/res.partner/search_read", content=body, headers=world.key
+        world.url("res.partner/search_read"), content=body, headers=world.key
     )
     assert r.status_code == 200, r.text
     (row,) = await _rows()
@@ -215,7 +221,7 @@ async def test_debug_payload_window(client, world, fake_odoo):
     assert raw["request_body"] != body and "domain" not in raw["request_body"]
 
     await _set_debug_until(world, datetime.now(timezone.utc) - timedelta(seconds=1))
-    await client.post("/json/2/res.partner/search_read", content=body, headers=world.key)
+    await client.post(world.url("res.partner/search_read"), content=body, headers=world.key)
     _, expired = await _rows()
     assert expired["has_payload"] is False
     assert len(await _rows("SELECT * FROM call_log_payloads")) == 1
@@ -224,7 +230,7 @@ async def test_debug_payload_window(client, world, fake_odoo):
 async def test_large_body_truncated(client, world, fake_odoo):
     await _set_debug_until(world, datetime.now(timezone.utc) + timedelta(hours=1))
     body = json.dumps({"domain": "a" * 1_500_000})
-    r = await client.post("/json/2/res.partner/read", content=body, headers=world.key)
+    r = await client.post(world.url("res.partner/read"), content=body, headers=world.key)
     assert r.status_code == 200, r.text
     (row,) = await _rows()
     assert row["request_bytes"] == len(body)
@@ -246,7 +252,7 @@ async def test_log_failure_does_not_change_response(
     await _set_debug_until(world, datetime.now(timezone.utc) + timedelta(hours=1))
     with caplog.at_level(logging.WARNING):
         r = await client.post(
-            "/json/2/res.partner/read", json={"fields": ["TopSecretName"]}, headers=world.key
+            world.url("res.partner/read"), json={"fields": ["TopSecretName"]}, headers=world.key
         )
     assert r.status_code == 200
     assert r.json() == [{"id": 1, "name": "TopSecretName"}]
@@ -272,7 +278,9 @@ async def test_cancellation_propagates_unchanged():
 
     class Auth:
         async def resolve(self, raw_key):
-            return SimpleNamespace(app=SimpleNamespace(is_active=True))
+            return SimpleNamespace(
+                app=SimpleNamespace(is_active=True, uuid=APP_UUID)
+            )
 
     class Gateway:
         async def call(self, *args):
@@ -287,7 +295,7 @@ async def test_cancellation_propagates_unchanged():
     recorder, background = Recorder(), BackgroundTasks()
     with pytest.raises(asyncio.CancelledError):
         await json2.call_odoo(
-            "res.partner", "read", Request(), background, Auth(), Gateway(), recorder,
+            str(APP_UUID), "res.partner", "read", Request(), background, Auth(), Gateway(), recorder,
             SimpleNamespace(json2_max_request_bytes=100),
         )
     assert not recorder.recorded and not background.tasks
@@ -303,7 +311,7 @@ async def test_record_preparation_failure_does_not_change_response(
 
     monkeypatch.setattr(json2, "_build_record", boom)
     with caplog.at_level(logging.WARNING):
-        r = await client.post("/json/2/res.partner/read", json={}, headers=world.key)
+        r = await client.post(world.url("res.partner/read"), json={}, headers=world.key)
     assert r.status_code == 200
     assert r.json() == [{"name": "TopSecretName"}]
     assert "ValueError" in caplog.text

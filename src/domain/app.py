@@ -1,6 +1,7 @@
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
 from typing import Protocol
+from uuid import UUID
 
 from domain.user import User
 
@@ -14,6 +15,7 @@ class App:
     instance_id: int
     name: str
     is_active: bool
+    uuid: UUID
     debug_until: datetime | None = None
 
 

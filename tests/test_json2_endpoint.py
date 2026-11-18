@@ -22,9 +22,13 @@ KEYS = {"name", "message", "arguments", "context"}
 
 
 class World:
-    def __init__(self, inst_id, app_id, key_id, raw_key, headers):
+    def __init__(self, app_uuid, inst_id, app_id, key_id, raw_key, headers):
+        self.app_uuid = app_uuid
         self.inst_id, self.app_id, self.key_id = inst_id, app_id, key_id
         self.raw_key, self.headers = raw_key, headers
+
+    def url(self, path: str) -> str:
+        return f"/app/{self.app_uuid}/json/2/{path}"
 
     @property
     def key(self) -> dict:
@@ -55,13 +59,13 @@ async def world(client, make_user, make_instance, make_app, fake_odoo) -> World:
         headers=alice.headers,
     )
     assert r.status_code == 200, r.text
-    return World(inst["id"], app["id"], key["id"], key["key"], alice.headers)
+    return World(app["uuid"], inst["id"], app["id"], key["id"], key["key"], alice.headers)
 
 
 async def test_success_relays_result(client, world, fake_odoo):
     fake_odoo.call_result = [{"id": 1, "name": "A"}]
     r = await client.post(
-        "/json/2/res.partner/search_read",
+        world.url("res.partner/search_read"),
         json={"domain": [], "fields": ["name"]},
         headers=world.key,
     )
@@ -71,7 +75,7 @@ async def test_success_relays_result(client, world, fake_odoo):
 
 async def test_ids_and_context_split(client, world, fake_odoo):
     r = await client.post(
-        "/json/2/res.partner/read",
+        world.url("res.partner/read"),
         json={"ids": [1, 2], "context": {"lang": "fr_FR"}, "fields": ["name"]},
         headers=world.key,
     )
@@ -86,7 +90,7 @@ async def test_ids_and_context_split(client, world, fake_odoo):
 
 
 async def test_empty_body_is_an_empty_object(client, world, fake_odoo):
-    r = await client.post("/json/2/res.partner/search", headers=world.key)
+    r = await client.post(world.url("res.partner/search"), headers=world.key)
     assert r.status_code == 200, r.text
     assert fake_odoo.calls[-1] == ("res.partner", "search", None, {}, None)
 
@@ -105,7 +109,7 @@ async def test_empty_body_is_an_empty_object(client, world, fake_odoo):
 )
 async def test_bad_bodies(client, world, fake_odoo, raw):
     r = await client.post(
-        "/json/2/res.partner/read",
+        world.url("res.partner/read"),
         content=raw,
         headers={**world.key, "Content-Type": "application/json"},
     )
@@ -121,7 +125,7 @@ async def test_bad_bodies(client, world, fake_odoo, raw):
     ["RES.PARTNER/search_read", "res.partner.x/search_read", "res.partner/__init__"],
 )
 async def test_unknown_names_refused(client, world, fake_odoo, path):
-    r = await client.post(f"/json/2/{path}", json={}, headers=world.key)
+    r = await client.post(world.url(path), json={}, headers=world.key)
     assert r.status_code == 403, r.text
     assert r.json()["name"] == "apik_middleware.AccessDenied"
     assert fake_odoo.calls == []
@@ -180,7 +184,7 @@ async def test_error_shapes_before_odoo(client, world, fake_odoo, case):
         path = "sale.order/read"
     elif case == "bad_body":
         content = b"[]"
-    r = await client.post(f"/json/2/{path}", content=content, headers=headers)
+    r = await client.post(world.url(path), content=content, headers=headers)
     assert r.status_code == status, r.text
     body = r.json()
     assert set(body) == KEYS
@@ -194,7 +198,7 @@ async def test_error_shapes_before_odoo(client, world, fake_odoo, case):
 @pytest.mark.parametrize("error,status,name", ODOO_ERRORS)
 async def test_error_shapes_odoo(client, world, fake_odoo, error, status, name):
     fake_odoo.call_error = error
-    r = await client.post("/json/2/res.partner/read", json={}, headers=world.key)
+    r = await client.post(world.url("res.partner/read"), json={}, headers=world.key)
     assert r.status_code == status, r.text
     body = r.json()
     assert set(body) == KEYS
@@ -208,7 +212,7 @@ async def test_odoo_call_error_relays_arguments_and_context(client, world, fake_
     fake_odoo.call_error = OdooCallError(
         400, "odoo.exceptions.UserError", "Nope", ["Nope", 1], {"debug": "x"}
     )
-    r = await client.post("/json/2/res.partner/write", json={}, headers=world.key)
+    r = await client.post(world.url("res.partner/write"), json={}, headers=world.key)
     assert r.status_code == 400
     assert r.json() == {
         "name": "odoo.exceptions.UserError",
@@ -220,7 +224,7 @@ async def test_odoo_call_error_relays_arguments_and_context(client, world, fake_
 
 async def test_non_json_native_result(client, world, fake_odoo):
     fake_odoo.call_result = {"when": datetime(2026, 11, 16, 12, 0), "raw": b"ab"}
-    r = await client.post("/json/2/res.partner/read", json={}, headers=world.key)
+    r = await client.post(world.url("res.partner/read"), json={}, headers=world.key)
     assert r.status_code == 200, r.text
     assert r.json()["when"] == "2026-11-16T12:00:00"
 
@@ -237,7 +241,7 @@ async def test_unexpected_error_has_json2_shape(client, world, fake_odoo, caplog
     fake_odoo.call_error = RuntimeError("boom")
     with caplog.at_level(logging.ERROR):
         r = await client.post(
-            "/json/2/res.partner/read", json={"fields": ["BodyValue"]}, headers=world.key
+            world.url("res.partner/read"), json={"fields": ["BodyValue"]}, headers=world.key
         )
     assert r.status_code == 500
     assert r.json() == INTERNAL_ERROR
@@ -252,7 +256,7 @@ async def test_deeply_nested_body_is_a_validation_error(client, world, fake_odoo
     depth = 1_000_000  # Python 3.14 decodes 100 000 levels; 1 000 000 overflows
     raw = b'{"domain": ' + b"[" * depth + b"]" * depth + b"}"
     r = await client.post(
-        "/json/2/res.partner/read",
+        world.url("res.partner/read"),
         content=raw,
         headers={**world.key, "Content-Type": "application/json"},
     )
@@ -266,7 +270,7 @@ async def test_deeply_nested_body_is_a_validation_error(client, world, fake_odoo
 async def test_disabled_app_refused_before_body_checks(client, world, fake_odoo):
     await _disable(client, world)
     r = await client.post(
-        "/json/2/res.partner/read",
+        world.url("res.partner/read"),
         content=b"not json",
         headers={**world.key, "Content-Type": "application/json"},
     )
@@ -296,7 +300,7 @@ async def test_body_over_the_cap_is_refused(
     # Streamed: no Content-Length, the cap is enforced while reading.
     content = _chunks(raw[:60], raw[60:120], raw[120:]) if streamed else raw
     r = await client.post(
-        "/json/2/res.partner/read",
+        world.url("res.partner/read"),
         content=content,
         headers={**world.key, "Content-Type": "application/json"},
     )
@@ -319,7 +323,7 @@ async def test_body_at_the_cap_is_accepted(client, world, fake_odoo, small_body_
     raw = b'{"domain": "' + b"a" * (small_body_cap - 14) + b'"}'
     assert len(raw) == small_body_cap
     r = await client.post(
-        "/json/2/res.partner/read",
+        world.url("res.partner/read"),
         content=_chunks(raw[:50], raw[50:]),
         headers={**world.key, "Content-Type": "application/json"},
     )

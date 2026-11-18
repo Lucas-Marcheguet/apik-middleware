@@ -62,6 +62,8 @@ async def test_member_403_stranger_404(client, world):
 async def test_debug_enables_payload_capture(client, world, fake_odoo):
     alice, _, _, inst, app = world
     base = f"/instances/{inst}"
+    r = await client.get(f"{base}/apps/{app}", headers=alice.headers)
+    app_uuid = r.json()["uuid"]
     r = await client.get(f"{base}/models", headers=alice.headers)
     model_id = r.json()[0]["id"]
     r = await client.patch(
@@ -83,7 +85,7 @@ async def test_debug_enables_payload_capture(client, world, fake_odoo):
     r = await client.put(url(inst, app), json={"enabled": True}, headers=alice.headers)
     assert r.status_code == 200, r.text
     r = await client.post(
-        "/json/2/res.partner/search_read",
+        f"/app/{app_uuid}/json/2/res.partner/search_read",
         content=json.dumps({"fields": ["name"]}),
         headers={"X-API-Key": key["key"]},
     )
