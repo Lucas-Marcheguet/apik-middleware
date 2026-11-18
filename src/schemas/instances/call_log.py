@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel
 
@@ -40,3 +41,23 @@ class CallLogPageResponse(BaseModel):
     next_cursor: str | None = None
     count: int
     count_capped: bool
+
+
+class LogBucketResponse(BaseModel):
+    start: datetime
+    success: int
+    error: int
+
+
+class LogTopErrorResponse(BaseModel):
+    error_name: str
+    count: int
+
+
+class LogStatsResponse(BaseModel):
+    count: int
+    error_count: int
+    p50_duration_ms: int | None = None
+    bucket: Literal["hour", "day"]
+    buckets: list[LogBucketResponse]
+    top_errors: list[LogTopErrorResponse]

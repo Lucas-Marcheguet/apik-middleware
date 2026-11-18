@@ -142,6 +142,11 @@ class InvalidLogRange(Unprocessable):
     message = "`from` must be before `to`"
 
 
+class LogStatsRangeTooLong(Unprocessable):
+    field = "from"
+    message = "Statistics are available for periods up to 31 days"
+
+
 class CatalogueModelNotFound(NotFound):
     message = "Model not found"
 

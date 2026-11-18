@@ -13,7 +13,11 @@ from config.settings import Settings
 from domain.call_log import CallLogEntry, LogFilters, LogScope
 from domain.user import User
 from schemas.common import DbId, LogId
-from schemas.instances.call_log import CallLogDetailResponse, CallLogPageResponse
+from schemas.instances.call_log import (
+    CallLogDetailResponse,
+    CallLogPageResponse,
+    LogStatsResponse,
+)
 from services import get_call_log_service, get_current_user, get_settings
 from services.call_logs import CallLogService
 
@@ -105,6 +109,25 @@ async def export_logs(
         media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
+
+@router.get("/stats", response_model=LogStatsResponse)
+async def log_stats(
+    query: Filters, user: CurrentUser, service: Logs, settings: AppSettings
+):
+    tz = settings.tzinfo
+    stats = await service.stats(user, query.filters, settings.timezone)
+    return {
+        "count": stats.count,
+        "error_count": stats.error_count,
+        "p50_duration_ms": stats.p50_duration_ms,
+        "bucket": stats.bucket,
+        "buckets": [
+            {"start": b.start.astimezone(tz), "success": b.success, "error": b.error}
+            for b in stats.buckets
+        ],
+        "top_errors": [{"error_name": n, "count": c} for n, c in stats.top_errors],
+    }
 
 
 @router.get("/{log_id}", response_model=CallLogDetailResponse)

@@ -3,9 +3,19 @@ import binascii
 from collections.abc import AsyncIterator
 from dataclasses import fields
 from datetime import datetime
+from typing import Literal
 
 from fastapi import Depends
-from sqlalchemy import ColumnElement, false, func, literal, or_, select, tuple_
+from sqlalchemy import (
+    ColumnElement,
+    false,
+    func,
+    literal,
+    literal_column,
+    or_,
+    select,
+    tuple_,
+)
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from adapters.sqlalchemy.database import get_session
@@ -18,9 +28,12 @@ from domain.call_log import (
     CallLogRepository,
     CallPayload,
     CallRecord,
+    TOP_ERRORS,
+    LogBucket,
     LogFilters,
     LogPage,
     LogScope,
+    LogStats,
 )
 from domain.errors import InvalidCursor
 
@@ -196,6 +209,85 @@ class SqlCallLogRepository(SqlBaseRepository):
         )
         async for model, name in result:
             yield _to_entry(model, name)
+
+    async def stats(
+        self, filters: LogFilters, bucket: Literal["hour", "day"], tz: str
+    ) -> LogStats:
+        c = CallLogModel
+        conditions = _conditions(filters)
+        db = self.db_session
+        is_error = c.status >= 300
+
+        count, error_count, p50 = (
+            await db.execute(
+                select(
+                    func.count(),
+                    func.count().filter(is_error),
+                    func.round(
+                        func.percentile_cont(0.5).within_group(c.duration_ms)
+                    ),
+                ).where(*conditions)
+            )
+        ).one()
+
+        # Buckets are generated on the local wall clock (DST-safe), then
+        # converted back to instants. `unit` comes from a Literal: no input.
+        unit = literal_column(f"'{bucket}'")
+        step = literal_column(f"interval '1 {bucket}'")
+        local = func.timezone(tz, c.created_at)
+        counts = (
+            select(
+                func.date_trunc(unit, local).label("start"),
+                func.count().filter(~is_error).label("success"),
+                func.count().filter(is_error).label("error"),
+            )
+            .where(*conditions)
+            .group_by(func.date_trunc(unit, local))
+            .subquery()
+        )
+        local_to = func.timezone(tz, filters.date_to)
+        gen = (
+            select(
+                func.generate_series(
+                    func.date_trunc(unit, func.timezone(tz, filters.date_from)),
+                    local_to,
+                    step,
+                ).label("start")
+            )
+        ).subquery("series")
+        series = gen.c.start
+        rows = (
+            await db.execute(
+                select(
+                    func.timezone(tz, series),
+                    func.coalesce(counts.c.success, 0),
+                    func.coalesce(counts.c.error, 0),
+                )
+                .select_from(gen)
+                .outerjoin(counts, counts.c.start == series)
+                .where(series < local_to)
+                .order_by(series)
+            )
+        ).all()
+
+        top = (
+            await db.execute(
+                select(c.error_name, func.count().label("n"))
+                .where(*conditions, is_error, c.error_name.is_not(None))
+                .group_by(c.error_name)
+                .order_by(func.count().desc(), c.error_name)
+                .limit(TOP_ERRORS)
+            )
+        ).all()
+
+        return LogStats(
+            count=count,
+            error_count=error_count,
+            p50_duration_ms=None if p50 is None else int(p50),
+            bucket=bucket,
+            buckets=[LogBucket(start, success, error) for start, success, error in rows],
+            top_errors=[(name, n) for name, n in top],
+        )
 
 
 def get_call_log_repository(

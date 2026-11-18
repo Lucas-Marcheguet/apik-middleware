@@ -12,9 +12,12 @@ from domain.call_log import (
     CallLogRepository,
     LogFilters,
     LogPage,
+    STATS_HOURLY_MAX,
+    STATS_MAX_RANGE,
     LogScope,
+    LogStats,
 )
-from domain.errors import InvalidLogRange, LogNotFound
+from domain.errors import InvalidLogRange, LogNotFound, LogStatsRangeTooLong
 from domain.instance import InstanceRepository
 from domain.user import User
 
@@ -117,6 +120,16 @@ class CallLogService:
     async def search(self, user: User, filters: LogFilters, cursor: str | None) -> LogPage:
         filters = await self._scoped(user, filters)
         return await self.logs.search(filters, cursor)
+
+    async def stats(self, user: User, filters: LogFilters, tz: str) -> LogStats:
+        """Totals, median, buckets and top errors over the same scope and
+        filters as `search`. `tz` is the IANA name buckets are aligned on."""
+        filters = await self._scoped(user, filters)
+        span = filters.date_to - filters.date_from
+        if span > STATS_MAX_RANGE:
+            raise LogStatsRangeTooLong()
+        bucket = "hour" if span <= STATS_HOURLY_MAX else "day"
+        return await self.logs.stats(filters, bucket, tz)
 
     async def get(self, user: User, log_id: int) -> CallLogEntry:
         scope = await self.scope(user)

@@ -1,12 +1,15 @@
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Literal, Protocol
 
 ERROR_MESSAGE_MAX = 500
 PAYLOAD_MAX_BYTES = 1024 * 1024
 PAGE_SIZE = 50
 COUNT_CAP = 10_000
+STATS_MAX_RANGE = timedelta(days=31)
+STATS_HOURLY_MAX = timedelta(hours=48)  # hour buckets up to this, day above
+TOP_ERRORS = 5
 
 
 @dataclass
@@ -88,6 +91,23 @@ class LogPage:
     count_capped: bool
 
 
+@dataclass
+class LogBucket:
+    start: datetime
+    success: int
+    error: int
+
+
+@dataclass
+class LogStats:
+    count: int
+    error_count: int
+    p50_duration_ms: int | None  # None when there is no row
+    bucket: Literal["hour", "day"]
+    buckets: list[LogBucket]  # every bucket of the range, ascending
+    top_errors: list[tuple[str, int]]  # (error_name, count), errors only
+
+
 def truncate_body(raw: bytes) -> tuple[str, bool]:
     """Decode a body as UTF-8 (invalid bytes replaced), capped so that the
     stored text encodes to at most PAYLOAD_MAX_BYTES.
@@ -123,4 +143,11 @@ class CallLogRepository(Protocol):
 
     def stream(self, filters: LogFilters) -> AsyncIterator[CallLogEntry]:
         """Every matching entry, newest first, read with a server-side cursor."""
+        ...
+
+    async def stats(
+        self, filters: LogFilters, bucket: Literal["hour", "day"], tz: str
+    ) -> LogStats:
+        """Same scope and filters as `search`. Buckets are aligned on `tz`
+        (an IANA name) and cover the whole range, empty ones included."""
         ...
