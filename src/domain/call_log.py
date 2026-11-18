@@ -47,17 +47,30 @@ class CallLogEntry(CallRecord):
 
     id: int
     has_payload: bool
+    instance_name: str
     payload: CallPayload | None = None
+
+
+@dataclass(frozen=True)
+class LogScope:
+    """What a user may see, built per request from their roles."""
+
+    admin_instance_ids: frozenset[int]  # instances where the user is admin
+    # Apps the user is a member of, on instances where they are not admin.
+    member_app_ids: frozenset[int]
+
+    def is_empty(self) -> bool:
+        return not self.admin_instance_ids and not self.member_app_ids
 
 
 @dataclass
 class LogFilters:
-    instance_id: int
+    # Always applied. An empty scope matches nothing, never "no restriction".
+    scope: LogScope
     date_from: datetime  # inclusive
     date_to: datetime  # exclusive
-    # Member restriction, set by the service: None = unrestricted (admins),
-    # an empty list = no visible app, hence no rows.
-    app_ids: list[int] | None = None
+    # Narrows the scope (AND); ids outside it just match no row.
+    instance_ids: list[int] | None = None
     app_id: int | None = None
     api_key_id: int | None = None
     model: str | None = None
@@ -104,8 +117,8 @@ class CallLogRepository(Protocol):
         InvalidCursor. The count ignores the cursor."""
         ...
 
-    async def get(self, instance_id: int, log_id: int) -> CallLogEntry | None:
-        """One entry of the instance, payload included."""
+    async def get(self, log_id: int) -> CallLogEntry | None:
+        """One entry, payload included. Visibility is the caller's job."""
         ...
 
     def stream(self, filters: LogFilters) -> AsyncIterator[CallLogEntry]:

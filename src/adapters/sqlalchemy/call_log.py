@@ -5,10 +5,11 @@ from dataclasses import fields
 from datetime import datetime
 
 from fastapi import Depends
-from sqlalchemy import ColumnElement, false, func, literal, select, tuple_
+from sqlalchemy import ColumnElement, false, func, literal, or_, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from adapters.sqlalchemy.database import get_session
+from adapters.sqlalchemy.models.instance import InstanceModel
 from adapters.sqlalchemy.models.call_log import CallLogModel, CallLogPayloadModel
 from domain.call_log import (
     COUNT_CAP,
@@ -19,6 +20,7 @@ from domain.call_log import (
     CallRecord,
     LogFilters,
     LogPage,
+    LogScope,
 )
 from domain.errors import InvalidCursor
 
@@ -49,16 +51,26 @@ def _like_pattern(q: str) -> str:
     return f"%{escaped}%"
 
 
+def _visible(scope: LogScope) -> ColumnElement[bool]:
+    """The visibility rule. An empty scope matches nothing."""
+    c = CallLogModel
+    branches: list[ColumnElement[bool]] = []
+    if scope.admin_instance_ids:
+        branches.append(c.instance_id.in_(scope.admin_instance_ids))
+    if scope.member_app_ids:
+        branches.append(c.app_id.in_(scope.member_app_ids))
+    return or_(*branches) if branches else false()
+
+
 def _conditions(f: LogFilters) -> list[ColumnElement[bool]]:
     c = CallLogModel
     conditions: list[ColumnElement[bool]] = [
-        c.instance_id == f.instance_id,
+        _visible(f.scope),
         c.created_at >= f.date_from,
         c.created_at < f.date_to,
     ]
-    if f.app_ids is not None:
-        # An empty list matches nothing: never "no restriction".
-        conditions.append(c.app_id.in_(f.app_ids) if f.app_ids else false())
+    if f.instance_ids is not None:
+        conditions.append(c.instance_id.in_(f.instance_ids))
     if f.app_id is not None:
         conditions.append(c.app_id == f.app_id)
     if f.api_key_id is not None:
@@ -78,11 +90,14 @@ def _conditions(f: LogFilters) -> list[ColumnElement[bool]]:
     return conditions
 
 
-def _to_entry(model: CallLogModel, payload: CallPayload | None = None) -> CallLogEntry:
+def _to_entry(
+    model: CallLogModel, instance_name: str, payload: CallPayload | None = None
+) -> CallLogEntry:
     return CallLogEntry(
         **{name: getattr(model, name) for name in _RECORD_FIELDS},
         id=model.id,
         has_payload=model.has_payload,
+        instance_name=instance_name,
         payload=payload,
     )
 
@@ -123,33 +138,41 @@ class SqlCallLogRepository(SqlBaseRepository):
                 tuple_(c.created_at, c.id) < tuple_(*decode_cursor(cursor))
             )
         # One extra row tells whether there is a next page.
-        models = (
-            await self.db_session.scalars(
-                select(c)
+        rows = (
+            await self.db_session.execute(
+                select(c, InstanceModel.name)
+                .join(InstanceModel, InstanceModel.id == c.instance_id)
                 .where(*page_conditions)
                 .order_by(c.created_at.desc(), c.id.desc())
                 .limit(limit + 1)
             )
         ).all()
-        page = models[:limit]
+        page = rows[:limit]
         next_cursor = (
-            encode_cursor(page[-1].created_at, page[-1].id) if len(models) > limit else None
+            encode_cursor(page[-1][0].created_at, page[-1][0].id)
+            if len(rows) > limit
+            else None
         )
         total = total or 0
         return LogPage(
-            items=[_to_entry(m) for m in page],
+            items=[_to_entry(m, name) for m, name in page],
             next_cursor=next_cursor,
             count=min(total, COUNT_CAP),
             count_capped=total > COUNT_CAP,
         )
 
-    async def get(self, instance_id: int, log_id: int) -> CallLogEntry | None:  # type: ignore[override]
+    async def get(self, log_id: int) -> CallLogEntry | None:  # type: ignore[override]
         c = CallLogModel
-        model = await self.db_session.scalar(
-            select(c).where(c.instance_id == instance_id, c.id == log_id)
-        )
-        if model is None:
+        row = (
+            await self.db_session.execute(
+                select(c, InstanceModel.name)
+                .join(InstanceModel, InstanceModel.id == c.instance_id)
+                .where(c.id == log_id)
+            )
+        ).first()
+        if row is None:
             return None
+        model, instance_name = row
         payload = None
         if model.has_payload:
             row = await self.db_session.get(CallLogPayloadModel, model.id)
@@ -160,18 +183,19 @@ class SqlCallLogRepository(SqlBaseRepository):
                     request_truncated=row.request_truncated,
                     response_truncated=row.response_truncated,
                 )
-        return _to_entry(model, payload)
+        return _to_entry(model, instance_name, payload)
 
     async def stream(self, filters: LogFilters) -> AsyncIterator[CallLogEntry]:
         c = CallLogModel
-        result = await self.db_session.stream_scalars(
-            select(c)
+        result = await self.db_session.stream(
+            select(c, InstanceModel.name)
+            .join(InstanceModel, InstanceModel.id == c.instance_id)
             .where(*_conditions(filters))
             .order_by(c.created_at.desc(), c.id.desc())
             .execution_options(yield_per=_STREAM_BATCH)
         )
-        async for model in result:
-            yield _to_entry(model)
+        async for model, name in result:
+            yield _to_entry(model, name)
 
 
 def get_call_log_repository(

@@ -8,6 +8,8 @@ class CallLogResponse(BaseModel):
 
     id: int
     created_at: datetime
+    instance_id: int
+    instance_name: str
     app_id: int
     api_key_id: int
     app_name: str

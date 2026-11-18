@@ -1,4 +1,4 @@
-"""Call logs of an instance: browse, detail, CSV export (bearer session)."""
+"""Global call logs: browse, detail, CSV export (bearer session)."""
 
 from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
@@ -10,14 +10,14 @@ from fastapi.responses import StreamingResponse
 from pydantic import AwareDatetime
 
 from config.settings import Settings
-from domain.call_log import CallLogEntry, LogFilters
+from domain.call_log import CallLogEntry, LogFilters, LogScope
 from domain.user import User
 from schemas.common import DbId, LogId
 from schemas.instances.call_log import CallLogDetailResponse, CallLogPageResponse
 from services import get_call_log_service, get_current_user, get_settings
 from services.call_logs import CallLogService
 
-router = APIRouter(prefix="/instances", tags=["logs"])
+router = APIRouter(prefix="/logs", tags=["logs"])
 
 CurrentUser = Annotated[User, Depends(get_current_user)]
 Logs = Annotated[CallLogService, Depends(get_call_log_service)]
@@ -30,7 +30,7 @@ class LogQuery:
 
     def __init__(
         self,
-        instance_id: DbId,
+        instance_id: Annotated[list[DbId] | None, Query()] = None,
         app_id: DbId | None = None,
         api_key_id: DbId | None = None,
         model: Annotated[str | None, Query(max_length=200)] = None,
@@ -43,7 +43,8 @@ class LogQuery:
     ):
         date_to = date_to or datetime.now(timezone.utc)
         self.filters = LogFilters(
-            instance_id=instance_id,
+            scope=LogScope(frozenset(), frozenset()),  # set by the service
+            instance_ids=instance_id,
             date_from=date_from or date_to - DEFAULT_RANGE,
             date_to=date_to,
             app_id=app_id,
@@ -69,7 +70,7 @@ def _entry_out(entry: CallLogEntry, tz: ZoneInfo) -> dict:
     return data
 
 
-@router.get("/{instance_id}/logs", response_model=CallLogPageResponse)
+@router.get("", response_model=CallLogPageResponse)
 async def list_logs(
     query: Filters,
     user: CurrentUser,
@@ -87,7 +88,7 @@ async def list_logs(
 
 
 # Declared before /{log_id}, which would otherwise capture "export".
-@router.get("/{instance_id}/logs/export")
+@router.get("/export")
 async def export_logs(
     query: Filters, user: CurrentUser, service: Logs, settings: AppSettings
 ):
@@ -95,7 +96,7 @@ async def export_logs(
     filters = query.filters
     lines = await service.export(user, filters, tz)
     filename = (
-        f"logs-{filters.instance_id}-"
+        "logs-"
         f"{filters.date_from.astimezone(tz).date().isoformat()}-"
         f"{filters.date_to.astimezone(tz).date().isoformat()}.csv"
     )
@@ -106,12 +107,11 @@ async def export_logs(
     )
 
 
-@router.get("/{instance_id}/logs/{log_id}", response_model=CallLogDetailResponse)
+@router.get("/{log_id}", response_model=CallLogDetailResponse)
 async def get_log(
-    instance_id: DbId,
     log_id: LogId,
     user: CurrentUser,
     service: Logs,
     settings: AppSettings,
 ):
-    return _entry_out(await service.get(user, instance_id, log_id), settings.tzinfo)
+    return _entry_out(await service.get(user, log_id), settings.tzinfo)

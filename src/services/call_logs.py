@@ -12,14 +12,15 @@ from domain.call_log import (
     CallLogRepository,
     LogFilters,
     LogPage,
+    LogScope,
 )
 from domain.errors import InvalidLogRange, LogNotFound
+from domain.instance import InstanceRepository
 from domain.user import User
-
-from .access import AccessService
 
 CSV_COLUMNS = [
     "created_at",
+    "instance_name",
     "app_id",
     "app_name",
     "key_prefix",
@@ -55,6 +56,7 @@ def csv_row(entry: CallLogEntry, tz: ZoneInfo) -> str:
     return _csv_line(
         [
             entry.created_at.astimezone(tz).isoformat(),
+            _safe(entry.instance_name),
             entry.app_id,
             _safe(entry.app_name),
             _safe(entry.key_prefix),
@@ -73,55 +75,68 @@ def csv_row(entry: CallLogEntry, tz: ZoneInfo) -> str:
 
 
 class CallLogService:
-    """Browsing call logs. Admins see the whole instance; a member sees the
-    entries of the apps they belong to; anybody else gets a 404."""
+    """Browsing call logs across every instance the user can see. Admins see
+    whole instances; members see the entries of their apps; the rest is
+    invisible (an empty scope matches nothing)."""
 
     def __init__(
         self,
-        access: AccessService,
+        instances: InstanceRepository,
         apps: AppRepository,
         logs: CallLogRepository,
         session_factory: async_sessionmaker[AsyncSession],
         repository_factory: Callable[[AsyncSession], CallLogRepository],
     ):
-        self.access = access
+        self.instances = instances
         self.apps = apps
         self.logs = logs
         self.session_factory = session_factory
         self.repository_factory = repository_factory
 
-    async def _scoped(self, user: User, filters: LogFilters) -> tuple[LogFilters, Role]:
+    async def scope(self, user: User) -> LogScope:
+        admin_ids = frozenset(
+            instance.id
+            for instance, role in await self.instances.list_visible(user.id)
+            if role == Role.ADMIN
+        )
+        # list_visible also returns every app of the admin instances: those
+        # are already covered by admin_ids.
+        member_ids = frozenset(
+            app.id
+            for app in await self.apps.list_visible(user.id)
+            if app.instance_id not in admin_ids
+        )
+        return LogScope(admin_ids, member_ids)
+
+    async def _scoped(self, user: User, filters: LogFilters) -> LogFilters:
         if filters.date_from > filters.date_to:
             raise InvalidLogRange()
-        _, role = await self.access.instance(user, filters.instance_id)
-        if role == Role.ADMIN:
-            return filters, role
-        apps = await self.apps.list_for_member(filters.instance_id, user.id)
-        filters.app_ids = [app.id for app in apps]  # empty = no visible app
-        return filters, role
+        filters.scope = await self.scope(user)
+        return filters
 
     async def search(self, user: User, filters: LogFilters, cursor: str | None) -> LogPage:
-        filters, _ = await self._scoped(user, filters)
+        filters = await self._scoped(user, filters)
         return await self.logs.search(filters, cursor)
 
-    async def get(self, user: User, instance_id: int, log_id: int) -> CallLogEntry:
-        _, role = await self.access.instance(user, instance_id)
-        entry = await self.logs.get(instance_id, log_id)
-        if entry is None:
+    async def get(self, user: User, log_id: int) -> CallLogEntry:
+        scope = await self.scope(user)
+        entry = await self.logs.get(log_id)
+        if entry is None or not (
+            entry.instance_id in scope.admin_instance_ids
+            or entry.app_id in scope.member_app_ids
+        ):
             raise LogNotFound()
-        if role != Role.ADMIN:
-            if not await self.apps.is_member(entry.app_id, user.id):
-                raise LogNotFound()
+        if entry.instance_id not in scope.admin_instance_ids:
             entry.payload = None  # bodies are for admins only
         return entry
 
     async def export(
         self, user: User, filters: LogFilters, tz: ZoneInfo
     ) -> AsyncIterator[str]:
-        """CSV lines. Access is checked here, before the response starts; the
-        stream then reads on its own session, closed when it ends or is
+        """CSV lines. The scope is computed here, before the response starts;
+        the stream then reads on its own session, closed when it ends or is
         cancelled (the request's session may be gone by then)."""
-        filters, _ = await self._scoped(user, filters)
+        filters = await self._scoped(user, filters)
         return self._export_lines(filters, tz)
 
     async def _export_lines(self, filters: LogFilters, tz: ZoneInfo) -> AsyncIterator[str]:
@@ -129,5 +144,3 @@ class CallLogService:
         async with self.session_factory() as session:
             async for entry in self.repository_factory(session).stream(filters):
                 yield csv_row(entry, tz)
-
-

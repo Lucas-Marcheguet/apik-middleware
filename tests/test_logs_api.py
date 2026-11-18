@@ -1,4 +1,4 @@
-"""Logs API: browse (filters, quick search, keyset paging), detail, CSV export."""
+"""Global logs API (/logs): browse (filters, quick search, keyset paging), detail, CSV export."""
 
 import csv
 import io
@@ -11,7 +11,7 @@ import main
 from adapters.sqlalchemy.models.call_log import CallLogModel, CallLogPayloadModel
 
 COLUMNS = (
-    "created_at,app_id,app_name,key_prefix,model,method,status,duration_ms,"
+    "created_at,instance_name,app_id,app_name,key_prefix,model,method,status,duration_ms,"
     "ids_count,param_names,request_bytes,response_bytes,error_name,error_message"
 ).split(",")
 
@@ -26,7 +26,9 @@ async def world(make_user, make_instance, make_app, client) -> World:
     w.alice = await make_user("alice")  # admin
     w.bob = await make_user("bob")  # member of A1
     w.carol = await make_user("carol")  # stranger
-    w.inst = (await make_instance(w.alice))["id"]
+    w.inst = (await make_instance(w.alice, "inst1"))["id"]
+    w.inst2 = (await make_instance(w.alice, "inst2"))["id"]
+    w.b1 = (await make_app(w.alice, w.inst2, "b1"))["id"]
     w.a1 = (await make_app(w.alice, w.inst, "a1"))["id"]
     w.a2 = (await make_app(w.alice, w.inst, "a2"))["id"]
     r = await client.post(
@@ -35,7 +37,7 @@ async def world(make_user, make_instance, make_app, client) -> World:
         headers=w.alice.headers,
     )
     assert r.status_code == 201, r.text
-    w.url = f"/instances/{w.inst}/logs"
+    w.url = "/logs"
     return w
 
 
@@ -43,10 +45,10 @@ def _row(world, app_id=None, at=None, **kw) -> dict:
     app_id = app_id or world.a1
     row = dict(
         created_at=at or datetime.now(timezone.utc) - timedelta(minutes=1),
-        instance_id=world.inst,
+        instance_id=world.inst2 if app_id == world.b1 else world.inst,
         app_id=app_id,
         api_key_id=1,
-        app_name="a1" if app_id == world.a1 else "a2",
+        app_name={world.a1: "a1", world.a2: "a2", world.b1: "b1"}[app_id],
         key_prefix="apik_ab",
         model="res.partner",
         method="read",
@@ -240,8 +242,7 @@ async def test_member_visibility(client, world):
     assert r.json()["request_truncated"] is False
     assert r.json()["response_truncated"] is True
 
-    for path in ("", f"/{a1_log}", "/export"):
-        assert (await client.get(world.url + path, headers=carol)).status_code == 404
+    assert (await client.get(f"{world.url}/{a1_log}", headers=carol)).status_code == 404
 
 
 async def test_member_of_app_without_logs_sees_nothing(client, world, make_user, make_app):
@@ -292,7 +293,7 @@ async def test_export_csv(client, world):
     assert r.status_code == 200, r.text
     assert r.headers["content-type"].startswith("text/csv")
     disposition = r.headers["content-disposition"]
-    assert disposition.startswith(f'attachment; filename="logs-{world.inst}-')
+    assert disposition.startswith('attachment; filename="logs-')
     assert disposition.endswith('.csv"')
     rows = list(csv.reader(io.StringIO(r.text)))
     assert rows[0] == COLUMNS
@@ -333,7 +334,7 @@ async def test_export_dates_in_app_timezone(client, world):
     assert datetime.fromisoformat(first).utcoffset() == at.astimezone(tz).utcoffset()
     day = lambda d: d.astimezone(tz).date().isoformat()  # noqa: E731
     expected = (
-        f'filename="logs-{world.inst}-'
+        f'filename="logs-'
         f'{day(start)}-'
         f'{day(today)}.csv"'
     )
@@ -350,26 +351,121 @@ async def test_bad_cursor_422(client, world):
         assert r.json()["invalid_fields"][0]["field"] == "cursor"
 
 
-async def test_empty_app_ids_means_no_rows_not_no_restriction(client, world):
-    """Fail closed: app_ids == [] matches nothing; only None is unrestricted."""
+async def test_empty_scope_means_no_rows_not_no_restriction(client, world):
+    """Fail closed: an empty LogScope matches nothing."""
     from adapters.sqlalchemy.call_log import SqlCallLogRepository
-    from domain.call_log import LogFilters
+    from domain.call_log import LogFilters, LogScope
 
     now = datetime.now(timezone.utc)
     await _insert([_row(world), _row(world, app_id=world.a2)])
 
-    def filters(app_ids):
+    def filters(scope, **kw):
         return LogFilters(
-            instance_id=world.inst,
-            date_from=now - timedelta(days=1),
-            date_to=now,
-            app_ids=app_ids,
+            scope=scope, date_from=now - timedelta(days=1), date_to=now, **kw
         )
 
+    empty = LogScope(frozenset(), frozenset())
+    assert empty.is_empty()
     async with main.app.state.session_factory() as session:
         repo = SqlCallLogRepository(session)
-        page = await repo.search(filters([]), None)
+        page = await repo.search(filters(empty), None)
         assert page.items == [] and page.count == 0 and page.next_cursor is None
-        assert [e async for e in repo.stream(filters([]))] == []
-        assert (await repo.search(filters(None), None)).count == 2
-        assert (await repo.search(filters([world.a1]), None)).count == 1
+        assert [e async for e in repo.stream(filters(empty))] == []
+        # instance_ids never widens an empty scope.
+        narrowed = filters(empty, instance_ids=[world.inst])
+        assert (await repo.search(narrowed, None)).count == 0
+        admin = LogScope(frozenset({world.inst}), frozenset())
+        assert (await repo.search(filters(admin), None)).count == 2
+        member = LogScope(frozenset(), frozenset({world.a1}))
+        assert (await repo.search(filters(member), None)).count == 1
+
+
+async def test_global_list_spans_visible_instances(client, world):
+    await _insert([_row(world), _row(world, app_id=world.b1)])
+    r = await client.get(world.url, headers=world.alice.headers)
+    assert r.status_code == 200
+    items = r.json()["items"]
+    assert {(i["instance_id"], i["instance_name"]) for i in items} == {
+        (world.inst, "inst1"),
+        (world.inst2, "inst2"),
+    }
+    assert r.json()["count"] == 2
+
+
+async def test_instance_filter_narrows(client, world):
+    await _insert([_row(world), _row(world, app_id=world.b1)])
+    r = await client.get(
+        world.url, params={"instance_id": world.inst}, headers=world.alice.headers
+    )
+    assert {i["instance_id"] for i in r.json()["items"]} == {world.inst}
+    r = await client.get(
+        world.url,
+        params=[("instance_id", world.inst), ("instance_id", world.inst2)],
+        headers=world.alice.headers,
+    )
+    assert {i["instance_id"] for i in r.json()["items"]} == {world.inst, world.inst2}
+    assert r.json()["count"] == 2
+
+
+async def test_invisible_instance_ignored(client, world):
+    await _insert([_row(world), _row(world, app_id=world.a2), _row(world, app_id=world.b1)])
+    bob = world.bob.headers
+    r = await client.get(world.url, params={"instance_id": world.inst2}, headers=bob)
+    assert r.status_code == 200
+    assert r.json()["items"] == [] and r.json()["count"] == 0
+    r = await client.get(
+        world.url,
+        params=[("instance_id", world.inst), ("instance_id", world.inst2)],
+        headers=bob,
+    )
+    assert r.status_code == 200
+    assert {i["app_id"] for i in r.json()["items"]} == {world.a1}
+
+
+async def test_member_cannot_widen(client, world):
+    await _insert([_row(world, app_id=world.a2)])
+    a2_log = await _insert_with_payload(_row(world, app_id=world.a2))
+    bob = world.bob.headers
+    r = await client.get(world.url, params={"app_id": world.a2}, headers=bob)
+    assert r.status_code == 200 and r.json()["items"] == [] and r.json()["count"] == 0
+    assert (await client.get(f"{world.url}/{a2_log}", headers=bob)).status_code == 404
+
+
+async def test_member_detail_has_no_body(client, world):
+    log = await _insert_with_payload(_row(world))
+    r = await client.get(f"{world.url}/{log}", headers=world.bob.headers)
+    assert r.status_code == 200
+    assert not r.json().get("request_body") and "SECRET" not in r.text
+    assert r.json()["instance_name"] == "inst1"
+
+
+async def test_admin_detail_has_body(client, world):
+    log = await _insert_with_payload(_row(world, app_id=world.b1))
+    r = await client.get(f"{world.url}/{log}", headers=world.alice.headers)
+    assert r.json()["request_body"] == "REQSECRET"
+    assert r.json()["response_body"] == "RESPSECRET"
+
+
+async def test_no_visible_instance_empty(client, world):
+    log = await _insert_with_payload(_row(world))
+    carol = world.carol.headers
+    r = await client.get(world.url, headers=carol)
+    assert r.status_code == 200
+    assert r.json()["items"] == [] and r.json()["count"] == 0
+    r = await client.get(f"{world.url}/export", headers=carol)
+    assert r.status_code == 200
+    assert list(csv.reader(io.StringIO(r.text))) == [COLUMNS]
+    assert (await client.get(f"{world.url}/{log}", headers=carol)).status_code == 404
+
+
+async def test_export_has_instance_name(client, world):
+    await _insert([_row(world), _row(world, app_id=world.b1)])
+    r = await client.get(f"{world.url}/export", headers=world.alice.headers)
+    rows = list(csv.reader(io.StringIO(r.text)))
+    assert rows[0] == COLUMNS
+    assert {row[1] for row in rows[1:]} == {"inst1", "inst2"}
+
+
+async def test_old_routes_gone(client, world):
+    r = await client.get(f"/instances/{world.inst}/logs", headers=world.alice.headers)
+    assert r.status_code == 404

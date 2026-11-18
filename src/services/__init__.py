@@ -98,12 +98,12 @@ def get_access_service(
 
 def get_call_log_service(
     request: Request,
-    access: AccessService = Depends(get_access_service),
+    instances: InstanceRepository = Depends(get_instance_repository),
     apps: AppRepository = Depends(get_app_repository),
     logs: CallLogRepository = Depends(get_call_log_repository),
 ) -> CallLogService:
     return CallLogService(
-        access, apps, logs, request.app.state.session_factory, SqlCallLogRepository
+        instances, apps, logs, request.app.state.session_factory, SqlCallLogRepository
     )
 
 
