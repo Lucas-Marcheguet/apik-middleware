@@ -38,6 +38,8 @@ class Settings(BaseSettings):
     odoo_timeout_seconds: float = Field(default=60, gt=0)
     odoo_max_response_bytes: int = Field(default=50 * 1024 * 1024, gt=0)
     odoo_allowed_hosts: str = ""
+    # JSON-2 endpoint: largest request body accepted from an app (413 beyond).
+    json2_max_request_bytes: int = Field(default=50 * 1024 * 1024, gt=0)
     # Call logs (Lot 5): metadata kept log_retention_days, debug-window bodies
     # log_payload_retention_days.
     log_retention_days: int = Field(default=180, gt=0)

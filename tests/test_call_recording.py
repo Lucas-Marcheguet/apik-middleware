@@ -6,7 +6,6 @@ import json
 import logging
 from datetime import datetime, timedelta, timezone
 
-import httpx
 import pytest
 from sqlalchemy import text
 
@@ -186,12 +185,11 @@ async def test_odoo_error_logged(client, world, fake_odoo):
     assert row["response_bytes"] == len(r.content)
 
 
-async def test_unexpected_exception_logged_as_500(world, fake_odoo):
+async def test_unexpected_exception_logged_as_500(client, world, fake_odoo):
     fake_odoo.call_error = RuntimeError("secret boom")
-    transport = httpx.ASGITransport(app=main.app, raise_app_exceptions=False)
-    async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:
-        r = await c.post("/json/2/res.partner/read", json={}, headers=world.key)
+    r = await client.post("/json/2/res.partner/read", json={}, headers=world.key)
     assert r.status_code == 500
+    assert r.json()["name"] == "apik_middleware.InternalError"
     (row,) = await _rows()
     assert row["status"] == 500
     assert row["error_name"] == "apik_middleware.InternalError"
@@ -269,12 +267,12 @@ async def test_cancellation_propagates_unchanged():
     class Request:
         headers = {"X-API-Key": "k"}
 
-        async def body(self):
-            return b"{}"
+        async def stream(self):
+            yield b"{}"
 
     class Auth:
         async def resolve(self, raw_key):
-            return SimpleNamespace()
+            return SimpleNamespace(app=SimpleNamespace(is_active=True))
 
     class Gateway:
         async def call(self, *args):
@@ -289,7 +287,8 @@ async def test_cancellation_propagates_unchanged():
     recorder, background = Recorder(), BackgroundTasks()
     with pytest.raises(asyncio.CancelledError):
         await json2.call_odoo(
-            "res.partner", "read", Request(), background, Auth(), Gateway(), recorder
+            "res.partner", "read", Request(), background, Auth(), Gateway(), recorder,
+            SimpleNamespace(json2_max_request_bytes=100),
         )
     assert not recorder.recorded and not background.tasks
 

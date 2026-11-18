@@ -13,6 +13,9 @@ from datetime import UTC, datetime
 from fastapi import APIRouter, BackgroundTasks, Depends, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
+from starlette.requests import ClientDisconnect
+
+from config.settings import Settings
 
 from domain.errors import (
     AppDisabled,
@@ -30,7 +33,12 @@ from domain.call_log import (
     CallRecord,
     truncate_body,
 )
-from services import get_app_auth_service, get_call_recorder, get_gateway_service
+from services import (
+    get_app_auth_service,
+    get_call_recorder,
+    get_gateway_service,
+    get_settings,
+)
 from services.api_key import AppAuthService, AppCaller
 from services.call_recorder import CallRecorder
 from services.gateway import GatewayService
@@ -41,6 +49,14 @@ router = APIRouter(prefix="/json/2", tags=["json2"])
 
 class BodyError(Exception):
     """The request body is not a valid JSON-2 body."""
+
+
+class RequestTooLarge(Exception):
+    """The request body is larger than `json2_max_request_bytes`."""
+
+    def __init__(self, cap: int, received: bytes) -> None:
+        super().__init__(f"Request body exceeds {cap} bytes")
+        self.received = received
 
 
 def _error(
@@ -61,11 +77,26 @@ def _error(
     )
 
 
+async def _read_body(request: Request, cap: int) -> bytes:
+    """The request body, read incrementally: stops as soon as it exceeds `cap`
+    bytes (or at once when Content-Length announces more)."""
+    length = request.headers.get("content-length")
+    if length is not None and length.isdigit() and int(length) > cap:
+        raise RequestTooLarge(cap, b"")
+    body = bytearray()
+    async for chunk in request.stream():
+        body += chunk
+        if len(body) > cap:
+            raise RequestTooLarge(cap, bytes(body))
+    return bytes(body)
+
+
 def _parse_body(raw: bytes) -> tuple[list[int] | None, dict | None, dict[str, Any]]:
     """The `ids`, the `context` and the named parameters of a body."""
     try:
         body = json.loads(raw) if raw.strip() else {}
-    except ValueError:
+    except (ValueError, RecursionError):
+        # RecursionError: nesting too deep for the decoder.
         raise BodyError("Body must be a JSON object") from None
     if not isinstance(body, dict):
         raise BodyError("Body must be a JSON object")
@@ -91,6 +122,8 @@ def _error_response(exc: Exception) -> JSONResponse | None:
         return _error(403, "apik_middleware.AccessDenied", exc.message)
     if isinstance(exc, BodyError):
         return _error(422, "apik_middleware.ValidationError", str(exc))
+    if isinstance(exc, RequestTooLarge):
+        return _error(413, "apik_middleware.RequestTooLarge", str(exc))
     # OdooCallError is an OdooError: it must come before the other Odoo errors.
     if isinstance(exc, OdooCallError):
         return _error(exc.status, exc.name, exc.message, exc.arguments, exc.context)
@@ -155,6 +188,7 @@ async def call_odoo(
     auth: Annotated[AppAuthService, Depends(get_app_auth_service)],
     gateway: Annotated[GatewayService, Depends(get_gateway_service)],
     recorder: Annotated[CallRecorder, Depends(get_call_recorder)],
+    settings: Annotated[Settings, Depends(get_settings)],
 ):
     """Relay a call to the app's Odoo instance, in the Odoo JSON-2 shape."""
     created_at = datetime.now(UTC)
@@ -168,7 +202,6 @@ async def call_odoo(
     responded = False
     unexpected = False
     try:
-        raw_request = await request.body()
         try:
             raw_key = request.headers.get("X-API-Key")
             if not raw_key:
@@ -176,14 +209,29 @@ async def call_odoo(
             # `resolve`, not `authenticate`: the gateway trusts this caller, and
             # the call log needs it even when the app is disabled.
             caller = await auth.resolve(raw_key)
+            # A disabled app is refused first (spec §5.4 step 1), before its
+            # body is read or checked.
+            if not caller.app.is_active:
+                raise AppDisabled()
+            try:
+                raw_request = await _read_body(request, settings.json2_max_request_bytes)
+            except RequestTooLarge as exc:
+                raw_request = exc.received
+                raise
             ids, context, params = _parse_body(raw_request)
             result = await gateway.call(caller, model, method, ids, params, context)
             response = JSONResponse(jsonable_encoder(result))
+        except ClientDisconnect:
+            # The app went away while sending its body: nobody to answer.
+            raise
         except Exception as exc:
             response = _error_response(exc)
             if response is None:
+                # Still the JSON-2 shape; the traceback goes to the server log
+                # (never the body or the key), the details never to the app.
                 unexpected = True
-                raise
+                logger.exception("Unhandled error on the JSON-2 endpoint")
+                response = _error(500, "apik_middleware.InternalError", "Internal error")
         status = response.status_code
         response_body = bytes(response.body)
         responded = True
@@ -191,9 +239,9 @@ async def call_odoo(
     finally:
         # The one place that decides what is recorded: every call whose key was
         # valid, whatever its outcome. A missing or invalid key has no caller.
-        # Neither responded nor unexpected means a BaseException (cancellation):
-        # it propagates unchanged and is not recorded.
-        if caller is not None and (responded or unexpected):
+        # Not responded means a BaseException (cancellation) or a client
+        # disconnect: it propagates unchanged and is not recorded.
+        if caller is not None and responded:
             try:
                 error = (
                     ("apik_middleware.InternalError", None)
@@ -216,8 +264,4 @@ async def call_odoo(
                 # Recording must never change the response; the class only.
                 logger.warning("call log preparation failed: %s", type(exc).__name__)
             else:
-                if unexpected:
-                    # BackgroundTasks do not run when the handler raises.
-                    await recorder.record(record, payload)
-                else:
-                    background.add_task(recorder.record, record, payload)
+                background.add_task(recorder.record, record, payload)

@@ -1,5 +1,6 @@
 """The JSON-2 endpoint: relay, body rules and the JSON-2 error shapes."""
 
+import logging
 from datetime import datetime
 
 import pytest
@@ -14,6 +15,7 @@ from domain.errors import (
     OdooUnreachable,
 )
 from domain.odoo import OdooModelInfo
+from services import get_settings
 
 P = OdooModelInfo("res.partner", "Contact")
 KEYS = {"name", "message", "arguments", "context"}
@@ -221,3 +223,104 @@ async def test_non_json_native_result(client, world, fake_odoo):
     r = await client.post("/json/2/res.partner/read", json={}, headers=world.key)
     assert r.status_code == 200, r.text
     assert r.json()["when"] == "2026-11-16T12:00:00"
+
+
+INTERNAL_ERROR = {
+    "name": "apik_middleware.InternalError",
+    "message": "Internal error",
+    "arguments": ["Internal error"],
+    "context": {},
+}
+
+
+async def test_unexpected_error_has_json2_shape(client, world, fake_odoo, caplog):
+    fake_odoo.call_error = RuntimeError("boom")
+    with caplog.at_level(logging.ERROR):
+        r = await client.post(
+            "/json/2/res.partner/read", json={"fields": ["BodyValue"]}, headers=world.key
+        )
+    assert r.status_code == 500
+    assert r.json() == INTERNAL_ERROR
+    # Logged server-side with its traceback, never with the body or the key.
+    errors = [x for x in caplog.records if x.levelno >= logging.ERROR and x.exc_info]
+    assert len(errors) == 1 and errors[0].exc_info[0] is RuntimeError
+    assert "BodyValue" not in caplog.text
+    assert world.raw_key not in caplog.text
+
+
+async def test_deeply_nested_body_is_a_validation_error(client, world, fake_odoo):
+    depth = 1_000_000  # Python 3.14 decodes 100 000 levels; 1 000 000 overflows
+    raw = b'{"domain": ' + b"[" * depth + b"]" * depth + b"}"
+    r = await client.post(
+        "/json/2/res.partner/read",
+        content=raw,
+        headers={**world.key, "Content-Type": "application/json"},
+    )
+    assert r.status_code == 422, r.text
+    body = r.json()
+    assert set(body) == KEYS
+    assert body["name"] == "apik_middleware.ValidationError"
+    assert fake_odoo.calls == []
+
+
+async def test_disabled_app_refused_before_body_checks(client, world, fake_odoo):
+    await _disable(client, world)
+    r = await client.post(
+        "/json/2/res.partner/read",
+        content=b"not json",
+        headers={**world.key, "Content-Type": "application/json"},
+    )
+    assert r.status_code == 403, r.text
+    assert r.json()["name"] == "apik_middleware.AppDisabled"
+    assert fake_odoo.calls == []
+
+
+@pytest.fixture
+def small_body_cap():
+    settings = main.app.state.settings.model_copy(update={"json2_max_request_bytes": 100})
+    main.app.dependency_overrides[get_settings] = lambda: settings
+    yield 100
+    main.app.dependency_overrides.pop(get_settings, None)
+
+
+async def _chunks(*parts: bytes):
+    for part in parts:
+        yield part
+
+
+@pytest.mark.parametrize("streamed", [False, True])
+async def test_body_over_the_cap_is_refused(
+    client, world, fake_odoo, small_body_cap, streamed
+):
+    raw = b'{"domain": "' + b"a" * 200 + b'"}'
+    # Streamed: no Content-Length, the cap is enforced while reading.
+    content = _chunks(raw[:60], raw[60:120], raw[120:]) if streamed else raw
+    r = await client.post(
+        "/json/2/res.partner/read",
+        content=content,
+        headers={**world.key, "Content-Type": "application/json"},
+    )
+    assert r.status_code == 413, r.text
+    assert r.json() == {
+        "name": "apik_middleware.RequestTooLarge",
+        "message": "Request body exceeds 100 bytes",
+        "arguments": ["Request body exceeds 100 bytes"],
+        "context": {},
+    }
+    assert fake_odoo.calls == []
+    async with main.app.state.session_factory() as session:
+        row = (await session.execute(text("SELECT * FROM call_logs"))).mappings().one()
+    assert row["status"] == 413
+    assert row["error_name"] == "apik_middleware.RequestTooLarge"
+    assert row["request_bytes"] <= len(raw)
+
+
+async def test_body_at_the_cap_is_accepted(client, world, fake_odoo, small_body_cap):
+    raw = b'{"domain": "' + b"a" * (small_body_cap - 14) + b'"}'
+    assert len(raw) == small_body_cap
+    r = await client.post(
+        "/json/2/res.partner/read",
+        content=_chunks(raw[:50], raw[50:]),
+        headers={**world.key, "Content-Type": "application/json"},
+    )
+    assert r.status_code == 200, r.text
