@@ -29,6 +29,10 @@ class Conflict(DomainError):
     field: str | None = None
 
 
+class Unavailable(DomainError):
+    """-> 503: the service cannot answer this request right now."""
+
+
 class InvalidCredentials(Unauthorized):
     message = "Invalid credentials provided"
 
@@ -135,6 +139,10 @@ class LogNotFound(NotFound):
 class InvalidCursor(Unprocessable):
     field = "cursor"
     message = "Invalid page cursor"
+
+
+class LogQueryTimeout(Unavailable):
+    message = "The log query took too long; narrow the filters or the period"
 
 
 class InvalidLogRange(Unprocessable):

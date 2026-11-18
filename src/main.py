@@ -21,6 +21,7 @@ from domain.errors import (
     NotFound,
     OdooError,
     Unauthorized,
+    Unavailable,
     Unprocessable,
 )
 from domain.network import OutboundPolicy
@@ -113,6 +114,13 @@ async def conflict_handler(request: Request, exc: Conflict):
     return JSONResponse(
         status_code=status.HTTP_409_CONFLICT,
         content={"detail": exc.message, "field": exc.field},
+    )
+
+
+@app.exception_handler(Unavailable)
+async def unavailable_handler(request: Request, exc: Unavailable):
+    return JSONResponse(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE, content={"detail": exc.message}
     )
 
 

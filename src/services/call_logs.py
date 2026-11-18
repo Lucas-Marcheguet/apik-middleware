@@ -1,6 +1,7 @@
 import csv
 import io
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncGenerator, AsyncIterator, Callable
+from dataclasses import replace
 from zoneinfo import ZoneInfo
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -114,8 +115,7 @@ class CallLogService:
     async def _scoped(self, user: User, filters: LogFilters) -> LogFilters:
         if filters.date_from > filters.date_to:
             raise InvalidLogRange()
-        filters.scope = await self.scope(user)
-        return filters
+        return replace(filters, scope=await self.scope(user))
 
     async def search(self, user: User, filters: LogFilters, cursor: str | None) -> LogPage:
         filters = await self._scoped(user, filters)
@@ -148,12 +148,27 @@ class CallLogService:
     ) -> AsyncIterator[str]:
         """CSV lines. The scope is computed here, before the response starts;
         the stream then reads on its own session, closed when it ends or is
-        cancelled (the request's session may be gone by then)."""
+        cancelled (the request's session may be gone by then). The first row is
+        read here too, so a query timeout still answers 503 instead of
+        breaking a response that already started."""
         filters = await self._scoped(user, filters)
-        return self._export_lines(filters, tz)
+        rows = self._export_rows(filters, tz)
+        first = await anext(rows, None)
+        return self._with_header(rows, first)
 
-    async def _export_lines(self, filters: LogFilters, tz: ZoneInfo) -> AsyncIterator[str]:
-        yield _csv_line(CSV_COLUMNS)
+    async def _with_header(
+        self, rows: AsyncGenerator[str, None], first: str | None
+    ) -> AsyncIterator[str]:
+        try:
+            yield _csv_line(CSV_COLUMNS)
+            if first is not None:
+                yield first
+            async for line in rows:
+                yield line
+        finally:
+            await rows.aclose()
+
+    async def _export_rows(self, filters: LogFilters, tz: ZoneInfo) -> AsyncGenerator[str, None]:
         async with self.session_factory() as session:
             async for entry in self.repository_factory(session).stream(filters):
                 yield csv_row(entry, tz)

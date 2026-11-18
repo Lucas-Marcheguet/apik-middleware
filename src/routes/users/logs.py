@@ -34,7 +34,7 @@ class LogQuery:
 
     def __init__(
         self,
-        instance_id: Annotated[list[DbId] | None, Query()] = None,
+        instance_id: Annotated[list[DbId] | None, Query(max_length=100)] = None,
         app_id: DbId | None = None,
         api_key_id: DbId | None = None,
         model: Annotated[str | None, Query(max_length=200)] = None,

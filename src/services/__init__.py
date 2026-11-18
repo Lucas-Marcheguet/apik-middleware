@@ -1,4 +1,5 @@
 from datetime import timedelta
+from functools import partial
 
 from fastapi import Depends, Request
 from fastapi.security import APIKeyHeader, HTTPAuthorizationCredentials, HTTPBearer
@@ -102,8 +103,13 @@ def get_call_log_service(
     apps: AppRepository = Depends(get_app_repository),
     logs: CallLogRepository = Depends(get_call_log_repository),
 ) -> CallLogService:
+    timeout_ms = request.app.state.settings.log_query_timeout_ms
     return CallLogService(
-        instances, apps, logs, request.app.state.session_factory, SqlCallLogRepository
+        instances,
+        apps,
+        logs,
+        request.app.state.session_factory,
+        partial(SqlCallLogRepository, timeout_ms=timeout_ms),
     )
 
 

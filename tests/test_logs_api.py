@@ -48,7 +48,7 @@ def _row(world, app_id=None, at=None, **kw) -> dict:
         instance_id=world.inst2 if app_id == world.b1 else world.inst,
         app_id=app_id,
         api_key_id=1,
-        app_name={world.a1: "a1", world.a2: "a2", world.b1: "b1"}[app_id],
+        app_name={world.a1: "a1", world.a2: "a2", world.b1: "b1"}.get(app_id, "x"),
         key_prefix="apik_ab",
         model="res.partner",
         method="read",
@@ -307,6 +307,17 @@ async def test_export_csv(client, world):
     assert "SECRET" not in r.text
 
 
+async def test_export_neutralises_formulas_in_instance_name(
+    client, world, make_instance, make_app
+):
+    inst = (await make_instance(world.alice, "=cmd"))["id"]
+    app_id = (await make_app(world.alice, inst, "x1"))["id"]
+    await _insert([_row(world, instance_id=inst, app_id=app_id, app_name="x1")])
+    r = await client.get(f"{world.url}/export", headers=world.alice.headers)
+    rows = list(csv.reader(io.StringIO(r.text)))
+    assert [row[1] for row in rows[1:]] == ["'=cmd"]
+
+
 async def test_export_neutralises_formulas(client, world):
     await _insert(
         [_row(world, status=422, error_name="E",
@@ -398,6 +409,7 @@ async def test_instance_filter_narrows(client, world):
         world.url, params={"instance_id": world.inst}, headers=world.alice.headers
     )
     assert {i["instance_id"] for i in r.json()["items"]} == {world.inst}
+    assert r.json()["count"] == 1
     r = await client.get(
         world.url,
         params=[("instance_id", world.inst), ("instance_id", world.inst2)],
@@ -446,6 +458,45 @@ async def test_admin_detail_has_body(client, world):
     assert r.json()["response_body"] == "RESPSECRET"
 
 
+async def test_mixed_role_admin_of_one_instance_member_of_an_app_elsewhere(
+    client, world, make_user, make_instance, make_app
+):
+    dave = await make_user("dave")
+    i2 = (await make_instance(dave, "daves"))["id"]  # dave administers I2
+    c1 = (await make_app(dave, i2, "c1"))["id"]
+    r = await client.post(  # ... and is a member of A1 on I1 (alice's)
+        f"/instances/{world.inst}/apps/{world.a1}/members",
+        json={"user": "dave"},
+        headers=world.alice.headers,
+    )
+    assert r.status_code == 201, r.text
+    i2_row = dict(instance_id=i2, app_id=c1, app_name="c1")
+    a1_id = await _insert_with_payload(_row(world))  # I1 / A1: member only
+    a2_id = await _insert_with_payload(_row(world, app_id=world.a2))  # I1 / A2
+    c1_id = await _insert_with_payload(_row(world, **i2_row))  # I2: admin
+    await _insert([_row(world, **i2_row)])
+
+    r = await client.get(world.url, headers=dave.headers)
+    assert r.status_code == 200, r.text
+    items = r.json()["items"]
+    assert r.json()["count"] == 3
+    assert {(i["instance_id"], i["app_id"]) for i in items} == {
+        (i2, c1),
+        (world.inst, world.a1),
+    }
+    assert a2_id not in {i["id"] for i in items}
+
+    r = await client.get(f"{world.url}/{a1_id}", headers=dave.headers)
+    assert r.status_code == 200
+    assert r.json()["has_payload"] is True
+    assert not r.json().get("request_body") and "SECRET" not in r.text
+    r = await client.get(f"{world.url}/{a2_id}", headers=dave.headers)
+    assert r.status_code == 404
+    r = await client.get(f"{world.url}/{c1_id}", headers=dave.headers)
+    assert r.status_code == 200
+    assert r.json()["request_body"] == "REQSECRET"
+
+
 async def test_no_visible_instance_empty(client, world):
     log = await _insert_with_payload(_row(world))
     carol = world.carol.headers
@@ -467,5 +518,11 @@ async def test_export_has_instance_name(client, world):
 
 
 async def test_old_routes_gone(client, world):
-    r = await client.get(f"/instances/{world.inst}/logs", headers=world.alice.headers)
-    assert r.status_code == 404
+    h = world.alice.headers
+    log = await _insert_with_payload(_row(world))
+    for path in (
+        f"/instances/{world.inst}/logs",
+        f"/instances/{world.inst}/logs/export",
+        f"/instances/{world.inst}/logs/{log}",
+    ):
+        assert (await client.get(path, headers=h)).status_code == 404, path

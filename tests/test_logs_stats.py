@@ -1,12 +1,15 @@
 """Log statistics (GET /logs/stats): totals, median, buckets, top errors, scope."""
 
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 import pytest
-from sqlalchemy import insert
+from sqlalchemy import and_, func, insert, text
 
 import main
+from adapters.sqlalchemy import call_log as call_log_adapter
 from adapters.sqlalchemy.models.call_log import CallLogModel
+from adapters.sqlalchemy.partitions import drop_partition, ensure_partitions
 from config.settings import Settings
 
 URL = "/logs/stats"
@@ -202,3 +205,159 @@ async def test_stats_range_limit(client, world):
         **{"from": _iso(end), "to": _iso(end - timedelta(hours=1))},
     )
     assert r.status_code == 422
+
+
+# --- Time zones with DST (Europe/Paris) ---------------------------------------
+# Dates five years back: outside the conftest partition window, so the
+# partitions these tests need are created here and dropped afterwards.
+PARIS = ZoneInfo("Europe/Paris")
+DST_YEAR = datetime.now(timezone.utc).year - 5
+
+
+def _last_sunday(year: int, month: int) -> date:
+    day = date(year, month + 1, 1) - timedelta(days=1)
+    return day - timedelta(days=(day.weekday() + 1) % 7)
+
+
+FALL_BACK = _last_sunday(DST_YEAR, 10)  # 25 local hours
+SPRING_FORWARD = _last_sunday(DST_YEAR, 3)  # 23 local hours
+
+
+def _local_midnight(day: date) -> datetime:
+    return datetime(day.year, day.month, day.day, tzinfo=PARIS)
+
+
+@pytest.fixture
+async def paris(monkeypatch):
+    """The app answers (and aligns buckets) in Europe/Paris for this test."""
+    monkeypatch.setattr(main.app.state.settings, "timezone", "Europe/Paris")
+
+
+@pytest.fixture
+async def dst_partitions(client):
+    """Partitions for the DST months, dropped afterwards (never the others)."""
+    async with main.app.state.session_factory() as session:
+        created = await ensure_partitions(
+            session, date(DST_YEAR, 3, 1), date(DST_YEAR, 10, 1)
+        )
+        await session.commit()
+    yield
+    async with main.app.state.session_factory() as session:
+        for name in created:
+            await session.execute(text(f"DROP TABLE IF EXISTS {name}"))
+        await session.commit()
+
+
+def _starts(body) -> list[datetime]:
+    return [datetime.fromisoformat(b["start"]) for b in body["buckets"]]
+
+
+async def _paris_day(client, user, day: date, days: int = 1):
+    start = _local_midnight(day)
+    end = _local_midnight(day + timedelta(days=days))
+    r = await _stats(client, user, **{"from": _iso(start), "to": _iso(end)})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+async def test_dst_fall_back_day_has_25_hour_buckets(client, world, paris, dst_partitions):
+    first = _local_midnight(FALL_BACK).astimezone(timezone.utc)
+    # 00:30Z and 01:30Z are both local 02:30: two different real hours.
+    await _insert(
+        [
+            _row(world, at=first + timedelta(hours=2, minutes=30)),
+            _row(world, at=first + timedelta(hours=3, minutes=30)),
+        ]
+    )
+    body = await _paris_day(client, world.alice, FALL_BACK)
+    assert body["bucket"] == "hour" and len(body["buckets"]) == 25
+    instants = [d.astimezone(timezone.utc) for d in _starts(body)]
+    assert len(set(instants)) == 25 and instants == sorted(instants)
+    assert instants[0] == first and instants[-1] == first + timedelta(hours=24)
+    assert [b["success"] for b in body["buckets"]].count(1) == 2
+    assert body["buckets"][2]["success"] == body["buckets"][3]["success"] == 1
+
+
+async def test_dst_spring_forward_day_has_23_hour_buckets(
+    client, world, paris, dst_partitions
+):
+    first = _local_midnight(SPRING_FORWARD).astimezone(timezone.utc)
+    await _insert([_row(world, at=first + timedelta(hours=2, minutes=30))])
+    body = await _paris_day(client, world.alice, SPRING_FORWARD)
+    assert body["bucket"] == "hour" and len(body["buckets"]) == 23
+    instants = [d.astimezone(timezone.utc) for d in _starts(body)]
+    assert len(set(instants)) == 23 and instants == sorted(instants)
+    assert body["count"] == 1 and sum(b["success"] for b in body["buckets"]) == 1
+
+
+async def test_dst_day_buckets_start_at_local_midnight(
+    client, world, paris, dst_partitions
+):
+    day = SPRING_FORWARD - timedelta(days=3)  # a week across the change
+    body = await _paris_day(client, world.alice, day, days=7)
+    assert body["bucket"] == "day" and len(body["buckets"]) == 7
+    starts = _starts(body)
+    assert [d.astimezone(PARIS).time().isoformat() for d in starts] == ["00:00:00"] * 7
+    assert [d.astimezone(PARIS).date() for d in starts] == [
+        day + timedelta(days=i) for i in range(7)
+    ]
+    assert len({d.astimezone(timezone.utc) for d in starts}) == 7
+
+
+async def test_stats_hourly_boundary_is_48_hours(client, world):
+    end = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
+    r = await _stats(
+        client, world.alice, **{"from": _iso(end - timedelta(hours=48)), "to": _iso(end)}
+    )
+    assert r.status_code == 200 and r.json()["bucket"] == "hour"
+    assert len(r.json()["buckets"]) == 48
+    r = await _stats(
+        client,
+        world.alice,
+        **{"from": _iso(end - timedelta(hours=48, seconds=1)), "to": _iso(end)},
+    )
+    assert r.status_code == 200 and r.json()["bucket"] == "day"
+
+
+async def test_stats_range_boundary_is_31_days(client, world):
+    end = datetime.now(timezone.utc).replace(microsecond=0)
+    r = await _stats(
+        client, world.alice, **{"from": _iso(end - timedelta(days=31)), "to": _iso(end)}
+    )
+    assert r.status_code == 200, r.text
+    r = await _stats(
+        client,
+        world.alice,
+        **{"from": _iso(end - timedelta(days=31, seconds=1)), "to": _iso(end)},
+    )
+    assert r.status_code == 422
+
+
+# --- Query timeout (APP_LOG_QUERY_TIMEOUT_MS) -----------------------------------
+
+
+def test_query_timeout_setting_default_and_validation():
+    assert Settings().log_query_timeout_ms == 30000
+    with pytest.raises(ValueError):
+        Settings(log_query_timeout_ms=0)
+
+
+@pytest.mark.parametrize("path", ["/logs", "/logs/stats", "/logs/export"])
+async def test_slow_query_answers_503(client, world, monkeypatch, path):
+    await _insert([_row(world)])
+    visible = call_log_adapter._visible
+    # Every scanned row sleeps 0.5 s: far above the 50 ms timeout set below.
+    monkeypatch.setattr(
+        call_log_adapter,
+        "_visible",
+        lambda scope: and_(visible(scope), func.pg_sleep(0.5).is_not(None)),
+    )
+    monkeypatch.setattr(main.app.state.settings, "log_query_timeout_ms", 50)
+    r = await client.get(path, headers=world.alice.headers)
+    assert r.status_code == 503, r.text
+    assert r.json() == {
+        "detail": "The log query took too long; narrow the filters or the period"
+    }
+    monkeypatch.undo()
+    r = await client.get(path, headers=world.alice.headers)  # the next one is fine
+    assert r.status_code == 200, r.text

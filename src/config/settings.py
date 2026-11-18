@@ -44,6 +44,9 @@ class Settings(BaseSettings):
     # log_payload_retention_days.
     log_retention_days: int = Field(default=180, gt=0)
     log_payload_retention_days: int = Field(default=7, gt=0)
+    # Read paths of the logs routes (search, stats, export): a query running
+    # longer than this is cancelled by Postgres and answered with a 503.
+    log_query_timeout_ms: int = Field(default=30000, gt=0)
     # Fernet key for EncryptedString columns. Generated into .env by `uv run dev`
     # if missing; must be provided explicitly in production.
     # WARNING: losing or changing it makes already-encrypted data unreadable.
