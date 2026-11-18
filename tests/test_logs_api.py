@@ -317,11 +317,14 @@ async def test_export_neutralises_formulas(client, world):
 
 
 async def test_export_dates_in_app_timezone(client, world):
-    at = datetime(2026, 11, 17, 23, 30, tzinfo=timezone.utc)
+    # 23:30 UTC yesterday: in most time zones another day than the UTC one.
+    today = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+    start = today - timedelta(days=1)
+    at = start.replace(hour=23, minute=30)
     await _insert([_row(world, at=at)])
     r = await client.get(
         f"{world.url}/export",
-        params={"from": "2026-11-17T00:00:00Z", "to": "2026-11-18T00:00:00Z"},
+        params={"from": start.isoformat(), "to": today.isoformat()},
         headers=world.alice.headers,
     )
     tz = main.app.state.settings.tzinfo
@@ -331,8 +334,8 @@ async def test_export_dates_in_app_timezone(client, world):
     day = lambda d: d.astimezone(tz).date().isoformat()  # noqa: E731
     expected = (
         f'filename="logs-{world.inst}-'
-        f'{day(datetime(2026, 11, 17, tzinfo=timezone.utc))}-'
-        f'{day(datetime(2026, 11, 18, tzinfo=timezone.utc))}.csv"'
+        f'{day(start)}-'
+        f'{day(today)}.csv"'
     )
     assert expected in r.headers["content-disposition"]
 

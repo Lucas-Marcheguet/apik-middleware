@@ -49,17 +49,19 @@ async def test_partitions_exist_for_now(session):
     assert (today.replace(day=1)) in [month for _, month in await list_partitions(session)]
 
 
-# 2030: far from any month the migration or conftest creates (they cover now+2).
 async def test_ensure_partitions_is_idempotent(session):
-    expected = ["call_logs_2030_01", "call_logs_2030_02", "call_logs_2030_03"]
+    # Four years ahead: far from any month the migration or conftest creates
+    # (they cover one month back to two ahead of today), whatever today is.
+    year = datetime.now(timezone.utc).year + 4
+    expected = [f"call_logs_{year}_01", f"call_logs_{year}_02", f"call_logs_{year}_03"]
     try:
-        assert await ensure_partitions(session, date(2030, 1, 1), date(2030, 3, 1)) == expected
-        assert await ensure_partitions(session, date(2030, 1, 1), date(2030, 3, 1)) == []
+        assert await ensure_partitions(session, date(year, 1, 1), date(year, 3, 1)) == expected
+        assert await ensure_partitions(session, date(year, 1, 1), date(year, 3, 1)) == []
 
         instance_id = await _make_instance_id(session)
-        session.add(_log(instance_id, datetime(2030, 2, 10, 12, tzinfo=timezone.utc)))
+        session.add(_log(instance_id, datetime(year, 2, 10, 12, tzinfo=timezone.utc)))
         await session.flush()
-        in_partition = await session.scalar(text("SELECT count(*) FROM call_logs_2030_02"))
+        in_partition = await session.scalar(text(f"SELECT count(*) FROM call_logs_{year}_02"))
         assert in_partition == 1
     finally:
         await session.rollback()

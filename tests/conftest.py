@@ -28,6 +28,7 @@ from sqlalchemy import text  # noqa: E402
 
 import cli  # noqa: E402
 from adapters.odoo import get_odoo_client_factory  # noqa: E402
+from adapters.sqlalchemy.database import make_engine  # noqa: E402
 from adapters.sqlalchemy.partitions import ensure_partitions  # noqa: E402
 from domain.errors import OdooError  # noqa: E402
 from domain.instance import Instance  # noqa: E402
@@ -118,20 +119,35 @@ class FakeOdoo:
 _fake_odoo = FakeOdoo()
 
 
+def _add_months(day: date, months: int) -> date:
+    index = day.year * 12 + day.month - 1 + months
+    return date(index // 12, index % 12 + 1, 1)
+
+
+async def _ensure_test_partitions() -> None:
+    """The test DB is migrated once and then reused: make sure the previous
+    month, the current one and the next two have a call_logs partition,
+    whenever it was first migrated (tests insert rows up to a few days back).
+
+    Runs before the lifespan starts, so it never races the startup log
+    maintenance (which would only drop partitions older than the retention).
+    """
+    today = datetime.now(timezone.utc).date()
+    engine = make_engine(Settings())
+    try:
+        async with engine.begin() as conn:
+            await ensure_partitions(
+                conn, _add_months(today, -1), _add_months(today, 2)
+            )
+    finally:
+        await engine.dispose()
+
+
 @pytest.fixture(scope="session")
 async def client(test_database) -> AsyncIterator[httpx.AsyncClient]:
     app.dependency_overrides[get_odoo_client_factory] = lambda: _fake_odoo
+    await _ensure_test_partitions()
     async with app.router.lifespan_context(app):
-        # The test DB is migrated once and then reused: make sure the current
-        # month and the next two have a call_logs partition, whenever it was
-        # first migrated.
-        today = datetime.now(timezone.utc).date()
-        async with app.state.session_factory() as session:
-            index = today.year * 12 + today.month - 1 + 2  # current month + 2
-            await ensure_partitions(
-                session, today, date(index // 12, index % 12 + 1, 1)
-            )
-            await session.commit()
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:
             yield c
