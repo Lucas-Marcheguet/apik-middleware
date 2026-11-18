@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 
 from fastapi import Depends
-from sqlalchemy import delete
+from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -39,7 +39,19 @@ class SqlUserRepository(SqlBaseRepository):
         model = await self.get(UserModel, email=email)
         return self._to_domain(model) if model else None
 
-    async def create(self, username: str, email: str, password_hash: str) -> User:
+    async def find_by_email_insensitive(self, email: str) -> User | None:
+        # Emails are only unique case-sensitively: take the oldest match.
+        model = await self.db_session.scalar(
+            select(UserModel)
+            .where(func.lower(UserModel.email) == email.lower())
+            .order_by(UserModel.id)
+            .limit(1)
+        )
+        return self._to_domain(model) if model else None
+
+    async def create(
+        self, username: str, email: str, password_hash: str | None
+    ) -> User:
         model = UserModel(
             id=None,
             username=username,

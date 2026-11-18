@@ -39,6 +39,8 @@ from main import app  # noqa: E402
 TABLES = [
     "users",
     "user_sessions",
+    "user_identities",
+    "sso_states",
     "instances",
     "instance_users",
     "instance_models",

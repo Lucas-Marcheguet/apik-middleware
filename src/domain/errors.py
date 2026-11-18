@@ -41,6 +41,21 @@ class InvalidSession(Unauthorized):
     message = "Invalid session provided"
 
 
+class PasswordLoginDisabled(Forbidden):
+    message = "Password sign-in is disabled; use single sign-on"
+
+
+class SsoFailure(DomainError):
+    """A failed SSO callback. `code` is the only thing shown to the browser:
+    email_unverified, invalid_state, provider_error or unknown."""
+
+    code = "unknown"
+
+    def __init__(self, code: str):
+        self.code = code
+        super().__init__(f"SSO failure: {code}")
+
+
 class UserAlreadyExists(Conflict):
     def __init__(self, field: str | None = None):
         # field: "username" / "email" when known, None otherwise.

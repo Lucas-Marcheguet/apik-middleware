@@ -30,6 +30,7 @@ from services.log_maintenance import log_maintenance_loop
 from routes.apps.json2 import router as json2_router
 from routes.apps.me import router as app_me_router
 from routes.auth import router as auth_router
+from routes.sso import router as sso_router
 from routes.users.api_docs import router as api_docs_router
 from routes.users.apps import router as apps_router
 from routes.users.catalogue import router as catalogue_router
@@ -183,6 +184,7 @@ async def log_requests(request: Request, call_next):
 
 
 app.include_router(auth_router)
+app.include_router(sso_router)
 app.include_router(instances_router)
 app.include_router(catalogue_router)
 app.include_router(members_router)

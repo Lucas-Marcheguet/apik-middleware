@@ -1,6 +1,7 @@
 from datetime import timedelta
 from functools import partial
 
+import httpx
 from fastapi import Depends, Request
 from fastapi.security import APIKeyHeader, HTTPAuthorizationCredentials, HTTPBearer
 
@@ -11,6 +12,10 @@ from adapters.sqlalchemy.call_log import SqlCallLogRepository, get_call_log_repo
 from adapters.sqlalchemy.catalogue import get_catalogue_repository
 from adapters.sqlalchemy.permission import get_permission_repository
 from adapters.sqlalchemy.instance import get_app_repository, get_instance_repository
+from adapters.sqlalchemy.sso import (
+    get_sso_state_repository,
+    get_user_identity_repository,
+)
 from adapters.sqlalchemy.user import get_user_repository, get_user_session_repository
 from config.settings import Settings
 from domain.api_key import ApiKeyRepository
@@ -23,6 +28,7 @@ from domain.network import OutboundPolicy
 from domain.odoo import OdooClientFactory
 from domain.permission import PermissionRepository
 from domain.security import PasswordHasherRepository
+from domain.sso import SsoStateRepository, UserIdentityRepository
 from domain.user import User, UserRepository, UserSessionRepository
 
 from .access import AccessService
@@ -35,6 +41,7 @@ from .gateway import GatewayService
 from .instance import AppService, InstanceService
 from .members import MemberService
 from .permission import PermissionService
+from .sso import SsoService
 
 # auto_error=False: a missing header raises InvalidSession / InvalidApiKey
 # (401 via the exception handler in main.py) instead of FastAPI's default 403.
@@ -71,7 +78,25 @@ def get_auth_service(
         hasher=hasher,
         session_ttl=timedelta(minutes=settings.session_ttl_minutes),
         login_response_time=timedelta(milliseconds=settings.login_response_time_ms),
+        password_login_enabled=settings.password_login_enabled,
     )
+
+
+def get_sso_transport() -> httpx.AsyncBaseTransport | None:
+    """Transport of the SSO HTTP calls: None (the real network) in production,
+    overridden by the tests with a mock transport."""
+    return None
+
+
+def get_sso_service(
+    settings: Settings = Depends(get_settings),
+    auth: AuthService = Depends(get_auth_service),
+    users: UserRepository = Depends(get_user_repository),
+    identities: UserIdentityRepository = Depends(get_user_identity_repository),
+    states: SsoStateRepository = Depends(get_sso_state_repository),
+    transport: httpx.AsyncBaseTransport | None = Depends(get_sso_transport),
+) -> SsoService:
+    return SsoService(settings, auth, users, identities, states, transport)
 
 
 def get_bearer_token(

@@ -5,7 +5,7 @@ import secrets
 import time
 from datetime import datetime, timedelta, timezone
 
-from domain.errors import InvalidCredentials, InvalidSession
+from domain.errors import InvalidCredentials, InvalidSession, PasswordLoginDisabled
 from domain.security import PasswordHasherRepository
 from domain.user import User, UserRepository, UserSession, UserSessionRepository
 
@@ -26,12 +26,14 @@ class AuthService:
         hasher: PasswordHasherRepository,
         session_ttl: timedelta,
         login_response_time: timedelta,
+        password_login_enabled: bool = True,
     ):
         self.users = users
         self.sessions = sessions
         self.hasher = hasher
         self.session_ttl = session_ttl
         self.login_response_time = login_response_time
+        self.password_login_enabled = password_login_enabled
 
     async def authenticate(self, token: str) -> User:
         """Resolve a raw bearer token to its user, or raise InvalidSession."""
@@ -53,7 +55,10 @@ class AuthService:
         Returns the raw token (only time it exists in clear) and the stored session.
         Success and every failure (unknown user, wrong password) are padded to
         `login_response_time`, so timing does not leak which usernames exist.
+        Refused up front (403) when password login is disabled (SSO configured).
         """
+        if not self.password_login_enabled:
+            raise PasswordLoginDisabled()
         target = self.login_response_time.total_seconds()
         start = time.monotonic()
         try:
@@ -78,6 +83,9 @@ class AuthService:
         if not user:
             raise InvalidCredentials()
         password_hash = await self.users.get_password_hash(username)
+        if not password_hash:
+            # SSO-only user: same answer and same path as an unknown user.
+            raise InvalidCredentials()
         # argon2 is CPU-bound (~tens of ms): keep it off the event loop.
         valid = await asyncio.to_thread(self.hasher.verify, password, password_hash)
         if not valid:
@@ -105,6 +113,8 @@ class AuthService:
         await self.sessions.delete(token_hash)
 
     async def register(self, username: str, password: str, email: str) -> User:
+        if not self.password_login_enabled:
+            raise PasswordLoginDisabled()
         hashed_password = await asyncio.to_thread(self.hasher.hash, password)
         return await self.users.create(
             username=username, email=email, password_hash=hashed_password
