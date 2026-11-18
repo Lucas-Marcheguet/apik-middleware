@@ -54,8 +54,9 @@ JSON2_ERRORS: tuple[Json2Error, ...] = (
     Json2Error(
         "apik_middleware.InvalidApiKey",
         401,
-        "The `X-API-Key` header is missing, or the key is unknown, revoked or "
-        "expired. Also when `app_uuid` is malformed, unknown, or names an app "
+        "The `X-API-Key` header is missing (\"Missing API key\"), or the key is "
+        "unknown (\"Invalid API key\"), revoked (\"API key revoked\") or "
+        "expired (\"API key expired\"). Also when `app_uuid` is malformed, unknown, or names an app "
         "the key does not belong to.",
         InvalidApiKey.message,
     ),
@@ -83,7 +84,8 @@ JSON2_ERRORS: tuple[Json2Error, ...] = (
         "apik_middleware.ValidationError",
         422,
         "The body is not a JSON object, `ids` is not a list of integers, or "
-        "`context` is not an object.",
+        "`context` is not an object; or, on XML-RPC instances only, the body "
+        "cannot be encoded for XML-RPC (for example an integer above 2147483647).",
         "ids must be a list of integers",
     ),
     Json2Error(
@@ -360,7 +362,8 @@ through JSON-2 (Odoo 19 and later), it is relayed as is. On instances reached
 through XML-RPC (typically Odoo 18 and earlier), the middleware adapts the
 call: the main parameters of the methods in the **Rights** table (for example
 `vals` for `write`, `domain` for `search_read`) are passed where Odoo expects
-them, so the same JSON body works on both. Any other parameter is passed by name, unchanged: on older Odoo
+them, so the same JSON body works on both, apart from the XML-RPC value limits
+noted under Errors. Any other parameter is passed by name, unchanged: on older Odoo
 versions its name may differ, and Odoo's error is then relayed. Use the Odoo 19
 parameter names shown in the examples.
 
@@ -441,7 +444,10 @@ Errors answered by the middleware use the `apik_middleware.` prefix:
 
 Checks run in this order, and the first failure answers: key and app UUID
 (401), app enabled (403), body size (413), body shape (422), then model
-available, model allowed, method in the mapping, right held (403). Refusals
+available, model allowed, method in the mapping, right held (403). On
+XML-RPC instances only, a body that passes all of these but cannot be encoded
+for XML-RPC (an integer above 2147483647, such as a millisecond timestamp or
+an amount in cents) answers 422 `apik_middleware.ValidationError` last. Refusals
 caused by your call name what is missing (model, method or right), for
 example:
 
@@ -470,7 +476,7 @@ Do not confuse `apik_middleware.ValidationError` (your body is malformed) with
 
 ## Debug mode
 
-Every call made with a valid key is recorded in the instance's call log:
+Every call that passes the key and app UUID check is recorded in the instance's call log:
 time, model, method, status, duration, number of `ids`, the **names** of the
 named parameters (never their values), body sizes, and the error name and
 message. App members can browse the entries of their apps on the instance's

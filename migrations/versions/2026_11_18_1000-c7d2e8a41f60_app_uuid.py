@@ -6,6 +6,9 @@ Create Date: 2026-11-18 10:00:00.000000
 
 Hand-written: the column is added with `gen_random_uuid()` (built in since
 PostgreSQL 13) as its default, which also fills the existing rows.
+
+WARNING: downgrading drops the public UUIDs; upgrading again gives every app a
+new UUID, which breaks integrators' URLs.
 """
 from typing import Sequence, Union
 

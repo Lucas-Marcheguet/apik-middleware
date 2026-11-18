@@ -89,6 +89,12 @@ async def test_uuid_case_insensitive(client, world, fake_odoo):
         call_url(world["a1"]["app"]["uuid"].upper()), json={}, headers=world["a1"]["key"]
     )
     assert r.status_code == 200, r.text
+    r = await client.post(
+        call_url("{" + world["a1"]["app"]["uuid"] + "}"),
+        json={},
+        headers=world["a1"]["key"],
+    )
+    assert r.status_code == 200, r.text
 
 
 async def test_key_of_other_app_401(client, world, fake_odoo):
@@ -103,12 +109,21 @@ async def test_key_of_other_app_401(client, world, fake_odoo):
     assert count == 0
 
 
-@pytest.mark.parametrize("bad", ["not-a-uuid", str(uuid.uuid4())])
-async def test_bad_or_unknown_uuid_401(client, world, fake_odoo, bad):
-    r = await client.post(call_url(bad), json={}, headers=world["a1"]["key"])
-    assert r.status_code == 401
-    assert set(r.json()) == KEYS
+async def test_bad_or_unknown_uuid_401(client, world, fake_odoo):
+    unknown_key = await client.post(
+        call_url(world["a1"]["app"]["uuid"]), json={}, headers={"X-API-Key": "nope"}
+    )
+    assert unknown_key.status_code == 401
+    expected = unknown_key.json()
+    assert set(expected) == KEYS
+    for bad in ("not-a-uuid", str(uuid.uuid4()), world["a2"]["app"]["uuid"]):
+        r = await client.post(call_url(bad), json={}, headers=world["a1"]["key"])
+        assert r.status_code == 401, bad
+        assert r.json() == expected, bad
     assert fake_odoo.calls == []
+    async with main.app.state.session_factory() as session:
+        count = (await session.execute(text("SELECT count(*) FROM call_logs"))).scalar()
+    assert count == 0
 
 
 async def test_old_route_gone(client, world):
