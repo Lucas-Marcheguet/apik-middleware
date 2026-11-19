@@ -83,7 +83,10 @@ def dev():
         port=8000,
         reload=True,
         reload_dirs=[str(PROJECT_ROOT / "src")],
-        log_level="debug",
+        log_level="info",
+        # The app logs every request itself (main.py): uvicorn's access log would
+        # print each request a second time.
+        access_log=False,
         use_colors=True,
     )
 
@@ -91,4 +94,4 @@ def dev():
 def start():
     _ensure_encryption_key(_load_settings(), generate=False)
     _run_migrations()
-    uvicorn.run("main:app", host="0.0.0.0", port=8000, workers=4)
+    uvicorn.run("main:app", host="0.0.0.0", port=8000, workers=4, access_log=False)
