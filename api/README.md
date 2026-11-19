@@ -1,4 +1,7 @@
-# APIK Middleware (backend)
+# APIK Middleware API (backend)
+
+Part of the [APIK Middleware](../README.md) repository; deployment recipes for
+Docker and Kubernetes are in the [root README](../README.md#deployment).
 
 FastAPI service that sits between apps and Odoo instances: users, instances,
 apps, API keys with per-model rights, a JSON-2 gateway for apps and call logs.
@@ -191,8 +194,7 @@ Behaviour and caveats:
 
 ### Release checklist
 
-1. `uv lock` (the committed `uv.lock` is stale and does not contain `authlib`),
-   then commit `uv.lock`.
+1. `uv lock --check` (the lock file must match `pyproject.toml`).
 2. `uv run pytest -v` (full suite).
 3. Build the client (`npm run build` in `web/`).
 4. `uv run python -m alembic upgrade head` on the target database.

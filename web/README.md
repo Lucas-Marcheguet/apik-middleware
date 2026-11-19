@@ -1,82 +1,93 @@
-# apik-middleware-ui
+# APIK Middleware web interface
 
-Web interface for the users of [apik-middleware](../apik-middleware): sign up / sign in,
-and self-service management of Odoo instances, their apps and the apps' API keys.
+The browser interface of [APIK Middleware](../README.md): Vue 3, Vite,
+TypeScript, Vue Router, Pinia and [PrimeVue 4](https://primevue.org) (Aura
+theme, MIT; PrimeVue 5 is under a commercial licence). The API reference page
+uses `@scalar/api-reference` (pinned to 1.80.x). There is no chart library: the
+charts and the JSON viewer are in-house SVG/Vue components.
 
-Stack: Vue 3 + Vite + TypeScript, Vue Router, Pinia, [PrimeVue 4](https://primevue.org) (Aura theme, MIT; PrimeVue 5 is under a commercial license).
+## Screens
 
-## Features
-
-| Screen | API endpoints |
+| Route | What it does |
 | --- | --- |
-| Sign in / sign up / sign out | `POST /auth/login`, `POST /auth/signup`, `POST /auth/logout` |
-| Profile | `GET /auth/me` |
-| Instances (list, create, edit, delete) | `/instances`, `/instances/{id}` |
-| Instance apps (list, create, rename, enable/disable, delete) | `/instances/{id}/apps[/{app_id}]` |
-| App API keys (list, generate, revoke) | `/instances/{id}/apps/{app_id}/api-keys[/{key_id}]` |
+| `/login`, `/signup` | Password sign-in and sign-up, or the SSO buttons when providers are configured (`GET /auth/providers`). Sign-up is hidden when SSO replaces passwords. |
+| `/login/sso` | Receives the SSO session token from the URL fragment and starts the session. |
+| `/instances` | List, create, edit and delete Odoo instances. |
+| `/instances/:id` | Instance workspace with four sections: **Apps**, **Models** (sync the Odoo model list, choose the models apps may use), **Access** (admins and members), **Settings**. |
+| `/instances/:id/apps/:appId` | One app: public URL, debug mode, API keys and their per-model rights. |
+| `/logs` | Every gateway call you can see: filters kept in the URL, quick search, KPI tiles and chart, docked detail panel (bodies when debug was on), CSV export. Keyboard: `j`/`k` or the arrows move, `Esc` closes. |
+| `/docs/api` | Built-in API reference, full width, no data sent to third parties. |
+| `/profile` | Current user. |
 
 Notes:
 
-- The Odoo API key of an instance is write-only: it is never displayed, and leaving the field
-  empty when editing keeps the current key.
-- A generated app API key is shown **once**, right after creation. It cannot be retrieved later.
-- The session token is kept in `localStorage` until it expires (`APP_SESSION_TTL_MINUTES` on the
-  API side). A 401 from the API sends the user back to the sign-in page.
-
-TODO (no API endpoint yet): user administration (list / edit / delete users), profile edition,
-password change, password policy.
+- The Odoo API key of an instance is write-only: it is never displayed, and an
+  empty field when editing keeps the current key.
+- An app API key is shown once, at creation.
+- The session token lives in `localStorage` until it expires (API setting
+  `APP_SESSION_TTL_MINUTES`). A 401 sends the user back to the sign-in page.
+- Roles only change what is shown; the API enforces every right.
 
 ## Development
 
-Requirements: Node.js `^22.18.0 || >=24.12.0`, and the API running locally
-(`uv run dev` in `../apik-middleware`, listening on `http://127.0.0.1:8000`).
+Requirements: Node.js `^22.18.0 || >=24.12.0` and the API running on
+`http://127.0.0.1:8000` (`uv run dev` in `../api`, or `../dev.sh` for both).
 
 ```sh
 npm install
-npm run dev
+npm run dev          # http://localhost:5173
 ```
 
-The API has no CORS configuration, so in development the UI calls it through the Vite proxy:
-`/api/*` is forwarded to the API with the `/api` prefix removed. Set `API_PROXY_TARGET` to
-proxy to another address:
+The API has no CORS, so in development the UI calls it through the Vite proxy:
+`/api/*` is forwarded with the `/api` prefix removed. Point it elsewhere with:
 
 ```sh
 API_PROXY_TARGET=http://127.0.0.1:9000 npm run dev
 ```
 
-## Configuration
-
-| Variable | Used at | Default | Description |
-| --- | --- | --- | --- |
-| `VITE_API_BASE_URL` | build time | `/api` | Base URL of the API, as called by the browser. |
-| `API_PROXY_TARGET` | `npm run dev` | `http://127.0.0.1:8000` | Where the dev proxy forwards `/api`. |
-
-In production, either serve the UI and the API on the same origin with a reverse proxy routing
-`/api` to the API (stripping the prefix), or set `VITE_API_BASE_URL` to the API URL and enable
-CORS on the API (TODO: not implemented in apik-middleware).
-
-The app page sends integrators through this proxy (`<origin>/api/app/...`): set the reverse
-proxy's request body limit on `/api` to at least `APP_JSON2_MAX_REQUEST_BYTES` (default 50 MB).
-Otherwise a proxy limit (nginx defaults to 1 MB) answers 413 in HTML before the middleware does.
-
 ## Scripts
 
 ```sh
-npm run dev         # dev server with hot reload
-npm run build       # type-check + production build (dist/)
-npm run type-check  # vue-tsc
-npm run lint        # oxlint + eslint (with --fix)
+npm run dev          # dev server with hot reload
+npm run build        # type-check + production build into dist/
+npm run preview      # serve dist/ locally
+npm run type-check   # vue-tsc
+npm run lint         # oxlint + eslint (with --fix)
 ```
+
+## Configuration
+
+| Variable | Used at | Default | Meaning |
+| --- | --- | --- | --- |
+| `VITE_API_BASE_URL` | build time | `/api` | Base URL of the API as the browser calls it. |
+| `API_PROXY_TARGET` | `npm run dev` | `http://127.0.0.1:8000` | Target of the dev proxy. |
+
+## Production
+
+`npm run build` produces static files in `dist/`; serve them with any static
+server. Requirements:
+
+- Serve the UI and the API on the **same origin**: the proxy routes `/api` to
+  the API with the prefix removed and every other path to `index.html` (single
+  page app fallback). Keep `VITE_API_BASE_URL` at `/api`.
+- Set the proxy body limit on `/api` to at least the API's
+  `APP_JSON2_MAX_REQUEST_BYTES` (default 50 MB), otherwise the proxy answers
+  413 in HTML before the middleware does.
+- The UI has no run-time configuration: no environment variable is read by the
+  served files.
+
+Full deployment recipes (Docker, Kubernetes, ports, variables) are in the
+[root README](../README.md#deployment).
 
 ## Project layout
 
 ```
 src/
-  api/          HTTP client (fetch + bearer token) and one module per API resource
+  api/          fetch client with the bearer token, one module per API resource
   stores/       Pinia stores (auth session)
   router/       routes and the authentication guard
-  layouts/      AppLayout: side menu + header for authenticated pages
-  views/        pages (login, signup, instances, instance, app, profile)
-  components/   form dialogs (instance, app, API key creation)
+  layouts/      AppLayout (sidebar: instances, Logs, Docs) and the instance layout
+  views/        pages; views/instance/ holds the instance sections
+  components/   dialogs, logs table and detail panel, JSON tree, SVG chart
   utils/        error notification, date formatting
 ```
