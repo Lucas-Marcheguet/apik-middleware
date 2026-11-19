@@ -1,6 +1,8 @@
 import hashlib
+import hmac
 import logging
 import secrets
+import unicodedata
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlencode
 
@@ -32,11 +34,27 @@ _ID_TOKEN_ALGORITHMS = [
 _USERNAME_MAX = 64
 _MAX_USERNAME_ATTEMPTS = 100
 # Failures of the provider or of its answer (network, bad token, bad JSON).
-_PROVIDER_ERRORS = (httpx.HTTPError, OAuthError, JoseError, ValueError, KeyError, TypeError)
+_PROVIDER_ERRORS = (
+    httpx.HTTPError,
+    OAuthError,
+    JoseError,
+    ValueError,
+    KeyError,
+    TypeError,
+    AttributeError,
+)
+# Unauthenticated login starts: refuse beyond this many pending states.
+MAX_LIVE_STATES = 1000
+BINDING_COOKIE = "sso_binding"
+
+
+def _normalize_issuer(value: str) -> str:
+    return value.rstrip("/")
 
 
 def hash_state(state: str) -> str:
-    """The state is a high-entropy random value: a plain SHA-256 is enough."""
+    """The state (and the binding cookie) is a high-entropy random value: a plain
+    SHA-256 is enough."""
     return hashlib.sha256(state.encode()).hexdigest()
 
 
@@ -78,21 +96,27 @@ class SsoService:
         s = self.settings
         return f"{s.public_url}{s.api_prefix}/auth/sso/{provider.id}/callback"
 
-    async def start_login(self, provider: SsoProvider) -> str:
-        """Create a one-time state and return the provider's authorization URL.
-        Raises SsoFailure (never a provider message) when the provider fails."""
+    async def start_login(self, provider: SsoProvider) -> tuple[str, str]:
+        """Create a one-time state; return (authorization URL, binding cookie value).
+
+        The cookie value binds the state to this browser (login CSRF): only its
+        hash is stored. Raises SsoFailure (never a provider message) on failure."""
         try:
             await self.states.purge_expired()
+            if await self.states.count_live() >= MAX_LIVE_STATES:
+                raise SsoFailure("provider_error")
             async with self._client(provider) as client:
                 metadata = await self._discover(client, provider)
                 state = secrets.token_urlsafe(32)
                 nonce = secrets.token_urlsafe(32)
                 verifier = generate_token(64)
+                binding = secrets.token_urlsafe(32)
                 await self.states.create(
                     state_hash=hash_state(state),
                     provider_id=provider.id,
                     nonce=nonce,
                     code_verifier=verifier,
+                    binding_hash=hash_state(binding),
                     expires_at=datetime.now(timezone.utc) + STATE_TTL,
                 )
                 url, _ = client.create_authorization_url(
@@ -101,7 +125,7 @@ class SsoService:
                     code_verifier=verifier,
                     nonce=nonce,
                 )
-                return url
+                return url, binding
         except SsoFailure:
             raise
         except Exception as exc:
@@ -113,6 +137,7 @@ class SsoService:
         state: str | None,
         code: str | None,
         provider_error: str | None,
+        binding: str | None,
     ) -> tuple[str, datetime]:
         """Handle the callback; return (session token, expiry) or raise SsoFailure."""
         try:
@@ -120,6 +145,11 @@ class SsoService:
                 raise SsoFailure("invalid_state")
             stored = await self.states.consume(hash_state(state), provider.id)
             if stored is None:
+                raise SsoFailure("invalid_state")
+            # Before anything else: a callback not started by this browser is refused.
+            if not binding or not hmac.compare_digest(
+                hash_state(binding), stored.binding_hash
+            ):
                 raise SsoFailure("invalid_state")
             if provider_error or not code:
                 raise SsoFailure("provider_error")
@@ -170,7 +200,10 @@ class SsoService:
         metadata = await self._get_json(
             client, f"{provider.issuer}/.well-known/openid-configuration"
         )
-        if metadata.get("issuer", "").rstrip("/") != provider.issuer:
+        for name in ("issuer", "authorization_endpoint", "token_endpoint", "jwks_uri"):
+            if not isinstance(metadata.get(name), str) or not metadata[name]:
+                raise ValueError(f"invalid {name} in discovery document")
+        if _normalize_issuer(metadata["issuer"]) != _normalize_issuer(provider.issuer):
             raise ValueError("issuer mismatch in discovery document")
         return metadata
 
@@ -201,7 +234,6 @@ class SsoService:
                 decoded.claims,
                 decoded.header,
                 {
-                    "iss": {"essential": True, "value": provider.issuer},
                     "aud": {"essential": True, "value": provider.client_id},
                 },
                 {
@@ -211,6 +243,11 @@ class SsoService:
                 },
             )
             claims.validate()
+            iss = claims.get("iss")
+            if not isinstance(iss, str) or _normalize_issuer(iss) != _normalize_issuer(
+                provider.issuer
+            ):
+                raise ValueError("unexpected issuer")
             subject = claims.get("sub")
             if not isinstance(subject, str) or not subject:
                 raise ValueError("missing subject")
@@ -226,7 +263,8 @@ class SsoService:
             return user
 
         email = claims.get("email")
-        verified = claims.get("email_verified") in (True, "true")
+        verified = claims.get("email_verified")
+        verified = verified is True or verified == "true"
         if not isinstance(email, str) or not email.strip() or not verified:
             raise SsoFailure("email_unverified")
         email = email.strip()
@@ -234,14 +272,29 @@ class SsoService:
         user = await self.users.find_by_email_insensitive(email)
         if user is None:
             user = await self._create_user(claims.get("preferred_username"), email)
+        else:
+            _logger.info(
+                "SSO identity linked to existing user: provider=%s user_id=%s",
+                provider.id,
+                user.id,
+            )
         await self.identities.create(user.id, provider.id, subject)
         return user
 
+    @staticmethod
+    def _clean(value: object) -> str:
+        """Printable text only: control and format characters are dropped."""
+        if not isinstance(value, str):
+            return ""
+        return "".join(
+            c for c in value if unicodedata.category(c)[0] != "C"
+        ).strip()
+
     async def _create_user(self, preferred: object, email: str) -> User:
-        base = preferred.strip() if isinstance(preferred, str) else ""
-        base = (base or email.split("@")[0])[:_USERNAME_MAX] or "user"
+        base = self._clean(preferred) or self._clean(email.split("@")[0]) or "user"
         for attempt in range(1, _MAX_USERNAME_ATTEMPTS + 1):
-            username = base if attempt == 1 else f"{base}{attempt}"
+            suffix = "" if attempt == 1 else str(attempt)
+            username = base[: _USERNAME_MAX - len(suffix)] + suffix
             try:
                 return await self.users.create(username, email, None)
             except UserAlreadyExists as exc:

@@ -8,6 +8,7 @@ class SsoState:
     provider_id: str
     nonce: str
     code_verifier: str
+    binding_hash: str
 
 
 class SsoStateRepository(Protocol):
@@ -17,6 +18,7 @@ class SsoStateRepository(Protocol):
         provider_id: str,
         nonce: str,
         code_verifier: str,
+        binding_hash: str,
         expires_at: datetime,
     ) -> None: ...
 
@@ -25,6 +27,8 @@ class SsoStateRepository(Protocol):
         ...
 
     async def purge_expired(self) -> None: ...
+
+    async def count_live(self) -> int: ...
 
 
 class UserIdentityRepository(Protocol):

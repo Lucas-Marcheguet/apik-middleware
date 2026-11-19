@@ -63,5 +63,7 @@ class SsoStateModel(BaseModel):
     state_hash: Mapped[str] = mapped_column(unique=True)
     provider_id: Mapped[str] = mapped_column()
     nonce: Mapped[str] = mapped_column()
+    # SHA-256 of the browser-binding cookie set at login start (login CSRF).
+    binding_hash: Mapped[str] = mapped_column()
     code_verifier: Mapped[str] = mapped_column(EncryptedString)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)

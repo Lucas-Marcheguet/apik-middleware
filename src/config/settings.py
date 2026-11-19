@@ -89,8 +89,9 @@ class Settings(BaseSettings):
     # provider must allow is {public_url}{api_prefix}/auth/sso/{id}/callback.
     public_url: str | None = None
     api_prefix: str = "/api"
-    # JSON list of providers (see SsoProvider). client_secret is also readable
-    # from /run/secrets like the other settings.
+    # JSON list of providers (see SsoProvider). /run/secrets can only supply the
+    # whole APP_SSO_PROVIDERS value (the JSON, secrets included), not a single
+    # client_secret.
     sso_providers: list[SsoProvider] = []
     # With at least one provider, password login and signup are off unless this
     # escape hatch is set.

@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 
 from fastapi import Depends
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from adapters.sqlalchemy.database import get_session
@@ -18,6 +18,7 @@ class SqlSsoStateRepository(SqlBaseRepository):
         provider_id: str,
         nonce: str,
         code_verifier: str,
+        binding_hash: str,
         expires_at: datetime,
     ) -> None:
         await super().create(
@@ -27,6 +28,7 @@ class SqlSsoStateRepository(SqlBaseRepository):
                 provider_id=provider_id,
                 nonce=nonce,
                 code_verifier=code_verifier,
+                binding_hash=binding_hash,
                 expires_at=expires_at,
             )
         )
@@ -44,11 +46,12 @@ class SqlSsoStateRepository(SqlBaseRepository):
                 SsoStateModel.provider_id,
                 SsoStateModel.nonce,
                 SsoStateModel.code_verifier,
+                SsoStateModel.binding_hash,
             )
         )
         row = result.first()
         await self.db_session.commit()
-        return SsoState(row[0], row[1], row[2]) if row else None
+        return SsoState(row[0], row[1], row[2], row[3]) if row else None
 
     async def purge_expired(self) -> None:
         await self.db_session.execute(
@@ -57,6 +60,13 @@ class SqlSsoStateRepository(SqlBaseRepository):
             )
         )
         await self.db_session.commit()
+
+    async def count_live(self) -> int:
+        return await self.db_session.scalar(
+            select(func.count())
+            .select_from(SsoStateModel)
+            .where(SsoStateModel.expires_at > datetime.now(timezone.utc))
+        )
 
 
 class SqlUserIdentityRepository(SqlBaseRepository):

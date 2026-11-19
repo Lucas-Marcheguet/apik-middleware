@@ -11,7 +11,7 @@ from urllib.parse import parse_qs, urlsplit
 import httpx
 import pytest
 from joserfc import jwt
-from joserfc.jwk import RSAKey
+from joserfc.jwk import OctKey, RSAKey
 from pydantic import ValidationError
 from sqlalchemy import text
 
@@ -40,11 +40,13 @@ class FakeProvider:
         self.id_token_value: str | None = None
         self.access_token = "access-token-value-xyz"
         self.raw_id_token = ""
+        self.trailing_slash = False
+        self.metadata_issuer = None
 
     def claims(self) -> dict:
         now = int(time.time())
         base = {
-            "iss": ISSUER,
+            "iss": ISSUER + ("/" if self.trailing_slash else ""),
             "aud": CLIENT_ID,
             "sub": "subject-1",
             "iat": now,
@@ -66,7 +68,9 @@ class FakeProvider:
             return httpx.Response(
                 200,
                 json={
-                    "issuer": ISSUER,
+                    "issuer": self.metadata_issuer
+                    if self.metadata_issuer is not None
+                    else ISSUER + ("/" if self.trailing_slash else ""),
                     "authorization_endpoint": f"{ISSUER}/authorize",
                     "token_endpoint": f"{ISSUER}/token",
                     "jwks_uri": f"{ISSUER}/jwks",
@@ -136,17 +140,38 @@ def fallback_on(sso):
     )
 
 
-async def start(client, provider: FakeProvider) -> dict:
-    r = await client.get("/auth/sso/fake/login")
+BINDINGS: dict[str, str] = {}
+
+
+async def start(client, provider: FakeProvider, pid: str = "fake") -> dict:
+    r = await client.get(f"/auth/sso/{pid}/login")
     assert r.status_code == 302, r.text
     query = {k: v[0] for k, v in parse_qs(urlsplit(r.headers["location"]).query).items()}
     provider.nonce = query["nonce"]
+    cookie = r.cookies.get("sso_binding")
+    # The cookie path is the /api-prefixed callback, which the test client (no
+    # proxy) does not hit: the tests send the cookie by hand.
+    cookie = cookie or _cookie_value(r.headers["set-cookie"])
+    BINDINGS[query["state"]] = cookie
     return query
 
 
-async def callback(client, state: str | None, code: str | None = "the-code", **extra):
+def _cookie_value(set_cookie: str) -> str:
+    return set_cookie.split(";")[0].split("=", 1)[1]
+
+
+_UNSET = object()
+
+
+async def callback(
+    client, state: str | None, code: str | None = "the-code", pid: str = "fake",
+    binding=_UNSET, **extra
+):
     params = {k: v for k, v in {"code": code, "state": state, **extra}.items() if v}
-    return await client.get("/auth/sso/fake/callback", params=params)
+    if binding is _UNSET:
+        binding = BINDINGS.get(state)
+    headers = {"Cookie": f"sso_binding={binding}"} if binding else {}
+    return await client.get(f"/auth/sso/{pid}/callback", params=params, headers=headers)
 
 
 def error_of(response) -> str:
@@ -426,6 +451,105 @@ async def test_token_endpoint_failure_is_provider_error(client, sso):
     assert error_of(await callback(client, q["state"])) == "provider_error"
 
 
+# --- browser binding (login CSRF) -----------------------------------------------
+
+
+async def test_callback_without_binding_cookie_is_refused(client, sso):
+    q = await start(client, sso)
+    r = await callback(client, q["state"], binding=None)
+    assert error_of(r) == "invalid_state"
+    assert sso.token_requests == []
+
+
+async def test_callback_with_wrong_binding_cookie_is_refused(client, sso):
+    q = await start(client, sso)
+    assert error_of(await callback(client, q["state"], binding="forged")) == "invalid_state"
+    assert sso.token_requests == []
+
+
+async def test_binding_cookie_of_another_state_is_refused(client, sso):
+    victim = await start(client, sso)
+    attacker = await start(client, sso)
+    # The attacker's state fed to the victim's browser (which holds its own cookie).
+    r = await callback(client, attacker["state"], binding=BINDINGS[victim["state"]])
+    assert error_of(r) == "invalid_state"
+    assert sso.token_requests == []
+
+
+async def test_right_binding_cookie_succeeds_and_is_cleared(client, sso):
+    q = await start(client, sso)
+    r = await callback(client, q["state"])
+    fragment_of(r)
+    cleared = r.headers["set-cookie"]
+    assert cleared.startswith("sso_binding=")
+    assert "Max-Age=0" in cleared or "expires=" in cleared.lower()
+
+
+async def test_binding_cookie_is_cleared_on_failure(client, sso):
+    q = await start(client, sso)
+    r = await callback(client, q["state"], binding="forged")
+    assert r.headers["set-cookie"].startswith("sso_binding=")
+
+
+async def test_binding_cookie_attributes(client, sso):
+    r = await client.get("/auth/sso/fake/login")
+    cookie = r.headers["set-cookie"]
+    value = _cookie_value(cookie)
+    assert len(value) >= 40
+    assert "HttpOnly" in cookie
+    assert "SameSite=lax" in cookie or "SameSite=Lax" in cookie
+    assert "Path=/api/auth/sso/fake/callback" in cookie
+    assert "Max-Age=600" in cookie
+    assert "Secure" not in cookie  # http public URL
+
+
+async def test_binding_cookie_is_secure_with_https_public_url(client, sso):
+    app.state.settings = app.state.settings.model_copy(
+        update={"public_url": "https://ui.test"}
+    )
+    r = await client.get("/auth/sso/fake/login")
+    assert "Secure" in r.headers["set-cookie"]
+
+
+async def test_binding_hash_is_stored_not_the_cookie(client, sso):
+    q = await start(client, sso)
+    async with app.state.session_factory() as session:
+        stored = (await session.execute(text("SELECT binding_hash FROM sso_states"))).scalar()
+    assert stored == hashlib.sha256(BINDINGS[q["state"]].encode()).hexdigest()
+
+
+async def test_login_start_refused_when_too_many_pending_states(client, sso):
+    async with app.state.session_factory() as session:
+        await session.execute(
+            text(
+                "INSERT INTO sso_states (state_hash, provider_id, nonce, code_verifier, "
+                "binding_hash, expires_at) SELECT 'h' || g, 'fake', 'n', 'v', 'b', "
+                "now() + interval '5 minutes' FROM generate_series(1, 1000) g"
+            )
+        )
+        await session.commit()
+    r = await client.get("/auth/sso/fake/login")
+    assert error_of(r) == "provider_error"
+    assert "set-cookie" not in r.headers
+
+
+async def test_state_of_provider_a_is_refused_at_provider_b(client, sso):
+    app.state.settings = app.state.settings.model_copy(
+        update={
+            "sso_providers": [
+                *app.state.settings.sso_providers,
+                SsoProvider(
+                    id="fake2", name="Second", issuer=ISSUER,
+                    client_id=CLIENT_ID, client_secret=CLIENT_SECRET,
+                ),
+            ]
+        }
+    )
+    q = await start(client, sso)
+    assert error_of(await callback(client, q["state"], pid="fake2")) == "invalid_state"
+    assert sso.token_requests == []
+
+
 async def test_unexpected_exception_maps_to_unknown(client, sso, monkeypatch):
     import services.sso as sso_module
 
@@ -437,6 +561,117 @@ async def test_unexpected_exception_maps_to_unknown(client, sso, monkeypatch):
     r = await callback(client, q["state"])
     assert error_of(r) == "unknown"
     assert "kaboom" not in r.headers["location"]
+
+
+async def test_hs256_alg_confusion_token_is_refused(client, sso):
+    q = await start(client, sso)
+    # Signed with the provider's PUBLIC key material as an HMAC secret.
+    secret = OctKey.import_key(json.dumps(sso.key.as_dict(private=False)).encode())
+    sso.id_token_value = jwt.encode({"alg": "HS256", "kid": "k1"}, sso.claims(), secret)
+    assert error_of(await callback(client, q["state"])) == "provider_error"
+    async with app.state.session_factory() as session:
+        assert (await session.execute(text("SELECT count(*) FROM users"))).scalar() == 0
+
+
+async def test_multiple_audiences_with_azp_are_accepted(client, sso):
+    sso.overrides = {"aud": [CLIENT_ID, "other"], "azp": CLIENT_ID}
+    await login_ok(client, sso)
+
+
+async def test_multiple_audiences_without_azp_are_refused(client, sso):
+    sso.overrides = {"aud": [CLIENT_ID, "other"]}
+    q = await start(client, sso)
+    assert error_of(await callback(client, q["state"])) == "provider_error"
+
+
+async def test_foreign_azp_is_refused(client, sso):
+    sso.overrides = {"aud": [CLIENT_ID, "other"], "azp": "other"}
+    q = await start(client, sso)
+    assert error_of(await callback(client, q["state"])) == "provider_error"
+
+
+@pytest.mark.parametrize("value", ["false", "true ", 1, "1", None], ids=["false", "true-space", "int1", "str1", "null"])
+async def test_email_verified_must_be_true_or_true_string(client, sso, value):
+    sso.overrides = {"email_verified": value}
+    q = await start(client, sso)
+    assert error_of(await callback(client, q["state"])) == "email_unverified"
+
+
+async def test_email_verified_as_string_true_is_accepted(client, sso):
+    sso.overrides = {"email_verified": "true"}
+    await login_ok(client, sso)
+
+
+async def test_discovery_issuer_mismatch_is_refused(client, sso):
+    sso.metadata_issuer = "http://localhost:9911/realms/other"
+    r = await client.get("/auth/sso/fake/login")
+    assert error_of(r) == "provider_error"
+
+
+async def test_trailing_slash_issuer_works(client, sso):
+    # Auth0-style: the discovery document and the token use a trailing slash.
+    sso.trailing_slash = True
+    await login_ok(client, sso)
+
+
+async def test_discovery_with_non_string_endpoint_is_refused(client, sso, monkeypatch):
+    original = sso.handler
+
+    def handler(request):
+        if request.url.path.endswith("/.well-known/openid-configuration"):
+            return httpx.Response(200, json={"issuer": ISSUER, "authorization_endpoint": 5,
+                                             "token_endpoint": "x", "jwks_uri": "y"})
+        return original(request)
+
+    sso.handler = handler
+    assert error_of(await client.get("/auth/sso/fake/login")) == "provider_error"
+
+
+async def test_second_provider_with_same_verified_email_links_same_user(client, sso):
+    app.state.settings = app.state.settings.model_copy(
+        update={
+            "sso_providers": [
+                *app.state.settings.sso_providers,
+                SsoProvider(
+                    id="fake2", name="Second", issuer=ISSUER,
+                    client_id=CLIENT_ID, client_secret=CLIENT_SECRET,
+                ),
+            ]
+        }
+    )
+    await login_ok(client, sso)
+    q = await start(client, sso, "fake2")
+    sso.overrides = {"sub": "other-subject"}
+    fragment_of(await callback(client, q["state"], pid="fake2"))
+    async with app.state.session_factory() as session:
+        users = (await session.execute(text("SELECT count(*) FROM users"))).scalar()
+        idents = (await session.execute(text("SELECT provider_id FROM user_identities ORDER BY id"))).all()
+    assert users == 1 and idents == [("fake",), ("fake2",)]
+
+
+async def test_linking_logs_provider_and_user_id_only(client, sso, fallback_on, make_user, caplog):
+    caplog.set_level(logging.INFO)
+    existing = await make_user("jane-local", "jane@example.com")
+    await login_ok(client, sso)
+    lines = [r.getMessage() for r in caplog.records if "linked" in r.getMessage()]
+    assert lines == [f"SSO identity linked to existing user: provider=fake user_id={existing.id}"]
+    assert "example.com" not in caplog.text
+
+
+async def test_derived_username_strips_control_chars_and_caps_length(client, sso, fallback_on, make_user):
+    sso.overrides = {"preferred_username": "ja\x00ne\n" + "x" * 100}
+    fragment = await login_ok(client, sso)
+    me = await client.get("/auth/me", headers={"Authorization": f"Bearer {fragment['token']}"})
+    assert me.json()["username"] == ("jane" + "x" * 100)[:64]
+
+
+async def test_suffixed_username_stays_within_64_chars(client, sso, fallback_on, make_user):
+    long = "u" * 64
+    await make_user(long, "other@example.com")
+    sso.overrides = {"preferred_username": long}
+    fragment = await login_ok(client, sso)
+    me = await client.get("/auth/me", headers={"Authorization": f"Bearer {fragment['token']}"})
+    assert me.json()["username"] == "u" * 63 + "2"
 
 
 # --- password login policy ------------------------------------------------------
