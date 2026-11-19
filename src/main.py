@@ -29,6 +29,7 @@ from services.call_recorder import CallRecorder
 from services.log_maintenance import log_maintenance_loop
 from routes.apps.json2 import router as json2_router
 from routes.apps.me import router as app_me_router
+from routes.health import router as health_router
 from routes.auth import router as auth_router
 from routes.sso import router as sso_router
 from routes.users.api_docs import router as api_docs_router
@@ -64,6 +65,8 @@ async def lifespan(app: FastAPI):
         DefaultFormatter("%(levelprefix)s %(asctime)s - %(name)s: %(message)s")
     )
     logging.basicConfig(level=settings.log_level, handlers=[handler])
+    for warning in settings.production_warnings():
+        _logger.warning(warning)
     _logger.debug("Application state initialized with settings and session factory.")
 
     maintenance = asyncio.create_task(
@@ -177,12 +180,16 @@ async def log_requests(request: Request, call_next):
     start_time = time.perf_counter()
     response = await call_next(request)
     duration = time.perf_counter() - start_time
-    _logger.info(
-        f"{request.method} {request.url.path} {response.status_code} {duration:.3f}s"
+    # Orchestrator probes are frequent: keep them out of the INFO log.
+    level = logging.DEBUG if request.url.path.startswith("/health") else logging.INFO
+    _logger.log(
+        level,
+        f"{request.method} {request.url.path} {response.status_code} {duration:.3f}s",
     )
     return response
 
 
+app.include_router(health_router)
 app.include_router(auth_router)
 app.include_router(sso_router)
 app.include_router(instances_router)

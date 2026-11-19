@@ -190,3 +190,37 @@ class Settings(BaseSettings):
         if len(set(ids)) != len(ids):
             raise ValueError("SSO provider ids must be unique")
         return self
+
+    @model_validator(mode="after")
+    def check_production(self):
+        # Unsafe settings stop the start outside dev. Messages name the setting
+        # only: a value (key, password) is never printed.
+        if os.getenv("APP_ENV") == "dev":
+            return self
+        problems = []
+        if self.encryption_key is None:
+            problems.append("APP_ENCRYPTION_KEY is required")
+        if self.db_password.get_secret_value() == "password":
+            problems.append("APP_DB_PASSWORD must not be the default value")
+        if self.login_response_time_ms <= 0:
+            problems.append(
+                "APP_LOGIN_RESPONSE_TIME_MS must be above 0 "
+                "(login timing protection)"
+            )
+        if problems:
+            raise ValueError(
+                "unsafe production settings (set APP_ENV=dev for development): "
+                + "; ".join(problems)
+            )
+        return self
+
+    def production_warnings(self) -> list[str]:
+        """Settings that are allowed but worth a log line at start (not in dev)."""
+        if os.getenv("APP_ENV") == "dev":
+            return []
+        warnings = []
+        if self.db_sslmode == "disable":
+            warnings.append(
+                "APP_DB_SSLMODE=disable: database traffic is not encrypted"
+            )
+        return warnings
