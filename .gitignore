@@ -1,3 +1,4 @@
+.playwright-mcp/
 # Python-generated files
 __pycache__/
 *.py[oc]
@@ -14,3 +15,5 @@ wheels/
 .superpowers/
 .ruff_cache/
 .pytest_cache/
+odoo-test/
+dev.sh

@@ -1,0 +1,351 @@
+/* ------------------------------------------------------------------ tokens */
+/* App-level tokens on top of the PrimeVue ones (--p-*), light then dark. */
+:root {
+  --app-bg: var(--p-surface-50);
+  --app-panel: var(--p-surface-0);
+  --app-subtle: var(--p-surface-100);
+  --app-border: var(--p-surface-200);
+  --app-muted: var(--p-surface-500);
+  --app-accent-soft: var(--p-primary-50);
+  --app-accent-text: var(--p-primary-700);
+  --app-radius: 12px;
+  --app-sidebar-width: 248px;
+  --app-content-max: 1180px;
+  --app-shadow: 0 1px 2px rgb(15 23 42 / 4%), 0 1px 3px rgb(15 23 42 / 6%);
+}
+
+.app-dark {
+  --app-bg: var(--p-surface-950);
+  --app-panel: var(--p-surface-900);
+  --app-subtle: var(--p-surface-800);
+  --app-border: var(--p-surface-700);
+  --app-muted: var(--p-surface-400);
+  --app-accent-soft: color-mix(in srgb, var(--p-primary-400) 16%, transparent);
+  --app-accent-text: var(--p-primary-300);
+  --app-shadow: 0 1px 2px rgb(0 0 0 / 30%);
+}
+
+/* -------------------------------------------------------------------- base */
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+}
+
+html {
+  font-size: 14px;
+}
+
+body {
+  font-family:
+    Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial,
+    sans-serif;
+  line-height: 1.5;
+  color: var(--p-text-color);
+  background-color: var(--app-bg);
+  -webkit-font-smoothing: antialiased;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+/* Browsers give form controls their own system font: make them use the app's.
+   PrimeVue components built on <button> (tabs, ...) depend on it. */
+button,
+input,
+select,
+textarea {
+  font-family: inherit;
+}
+
+h1,
+h2,
+h3 {
+  margin: 0;
+  line-height: 1.25;
+}
+
+code,
+.mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+code {
+  padding: 1px 6px;
+  border-radius: 6px;
+  font-size: 0.9em;
+  background-color: var(--app-subtle);
+}
+
+.muted {
+  color: var(--app-muted);
+}
+
+a.link {
+  color: var(--p-primary-color);
+  text-decoration: none;
+  font-weight: 500;
+}
+
+a.link:hover {
+  text-decoration: underline;
+}
+
+a.link.external .pi {
+  margin-left: 4px;
+  font-size: 0.75rem;
+}
+
+/* ---------------------------------------------------------------- surfaces */
+/* Panel: the main content block (replaces flat cards). */
+.panel {
+  background-color: var(--app-panel);
+  border: 1px solid var(--app-border);
+  border-radius: var(--app-radius);
+  box-shadow: var(--app-shadow);
+}
+
+.panel + .panel {
+  margin-top: 20px;
+}
+
+.panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--app-border);
+}
+
+.panel-header h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 1.05rem;
+  font-weight: 600;
+}
+
+.panel-body {
+  padding: 20px;
+}
+
+.p-togglebutton-label {
+  white-space: nowrap;
+}
+
+.count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 11px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--app-accent-text);
+  background-color: var(--app-accent-soft);
+}
+
+/* Tables inside panels: flush with the panel edges. */
+.panel .p-datatable .p-datatable-thead > tr > th {
+  background-color: var(--app-subtle);
+  color: var(--app-muted);
+  font-size: 0.8rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.panel .p-datatable .p-datatable-thead > tr > th:first-child,
+.panel .p-datatable .p-datatable-tbody > tr > td:first-child {
+  padding-left: 20px;
+}
+
+.panel .p-datatable .p-datatable-thead > tr > th:last-child,
+.panel .p-datatable .p-datatable-tbody > tr > td:last-child {
+  padding-right: 20px;
+}
+
+.panel .p-datatable .p-datatable-tbody > tr:last-child > td {
+  border-bottom: none;
+}
+
+.panel .p-datatable,
+.panel .p-datatable-table-container {
+  border-bottom-left-radius: var(--app-radius);
+  border-bottom-right-radius: var(--app-radius);
+}
+
+.panel .p-paginator {
+  border-top: 1px solid var(--app-border);
+  border-radius: 0 0 var(--app-radius) var(--app-radius);
+  background: transparent;
+}
+
+/* DataTable: right-aligned action column, clickable rows. */
+.col-actions,
+.col-actions .p-datatable-column-header-content {
+  text-align: right;
+  justify-content: flex-end;
+}
+
+.row-actions {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.clickable-row {
+  cursor: pointer;
+}
+
+/* Name cell: avatar + two lines. */
+.name-cell {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.name-cell .lines {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.name-cell .primary {
+  font-weight: 600;
+}
+
+.name-cell .secondary {
+  font-size: 0.85rem;
+  color: var(--app-muted);
+}
+
+.entity-avatar.p-avatar {
+  flex-shrink: 0;
+  font-weight: 600;
+  color: var(--app-accent-text);
+  background-color: var(--app-accent-soft);
+  border-radius: 10px;
+}
+
+/* -------------------------------------------------------------- properties */
+/* Label / value tiles (instance details, profile). */
+.properties {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 1px;
+  margin: 0;
+  overflow: hidden;
+  border-radius: var(--app-radius);
+  background-color: var(--app-border);
+}
+
+.properties > div {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 14px 20px;
+  background-color: var(--app-panel);
+}
+
+.properties dt {
+  font-size: 0.8rem;
+  font-weight: 500;
+  color: var(--app-muted);
+}
+
+.properties dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* ------------------------------------------------------------------- forms */
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 18px;
+}
+
+.field:last-of-type {
+  margin-bottom: 0;
+}
+
+.field > label,
+.field > .label {
+  font-weight: 500;
+}
+
+.field-hint {
+  font-size: 0.85rem;
+  color: var(--app-muted);
+}
+
+/* -------------------------------------------------------------- toolbar */
+.toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--app-border);
+}
+
+.toolbar .search {
+  flex: 1 1 260px;
+  max-width: 380px;
+}
+
+/* Visible to screen readers only. */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* Secondary table columns, hidden on narrow screens (no horizontal scroll). */
+@media (max-width: 720px) {
+  /* !important: PrimeVue styles are injected after this sheet. */
+  .hide-sm,
+  .label-hide-sm .p-button-label {
+    display: none !important;
+  }
+
+  .panel-header .p-selectbutton {
+    flex-wrap: wrap;
+  }
+
+  /* Columns set their min-width inline: let them shrink to the content. */
+  .panel .p-datatable .p-datatable-thead > tr > th,
+  .panel .p-datatable .p-datatable-tbody > tr > td {
+    min-width: 0 !important;
+    width: auto !important;
+    padding: 10px 8px;
+  }
+
+  .panel .p-datatable .p-datatable-thead > tr > th:first-child,
+  .panel .p-datatable .p-datatable-tbody > tr > td:first-child {
+    padding-left: 16px;
+  }
+
+  .panel .p-datatable .p-datatable-thead > tr > th:last-child,
+  .panel .p-datatable .p-datatable-tbody > tr > td:last-child {
+    padding-right: 12px;
+  }
+}
