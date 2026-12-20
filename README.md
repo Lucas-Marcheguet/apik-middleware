@@ -1,4 +1,4 @@
-# APIK Middleware
+# Odoo Middleware
 
 A gateway between your applications and your Odoo instances. Odoo keeps its own
 users and rights; this service adds what Odoo does not give you for an
